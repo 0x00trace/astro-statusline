@@ -29,6 +29,20 @@ pub fn duration(seconds: u64) -> String {
     }
 }
 
+/// A span of time in milliseconds, with tenths of a second under a minute: `0s`, `0.9s`, `2s`,
+/// `2.3s`, `59.9s`, and as `duration` writes it from a minute up.
+pub fn milliseconds(ms: u64) -> String {
+    if ms >= 60_000 {
+        return duration(ms / 1000);
+    }
+    let tenths = ms / 100;
+    if tenths.is_multiple_of(10) {
+        format!("{}s", tenths / 10)
+    } else {
+        format!("{}.{}s", tenths / 10, tenths % 10)
+    }
+}
+
 fn with_remainder(whole: u64, unit: &str, rest: u64, rest_unit: &str) -> String {
     if rest == 0 {
         format!("{whole}{unit}")
@@ -61,6 +75,26 @@ mod tests {
         ];
         for (seconds, expected) in cases {
             assert_eq!(duration(seconds), expected, "{seconds}");
+        }
+    }
+
+    #[test]
+    fn shortens_milliseconds_rounding_down() {
+        let cases = [
+            (0, "0s"),
+            (99, "0s"),
+            (999, "0.9s"),
+            (2_000, "2s"),
+            (2_300, "2.3s"),
+            (2_399, "2.3s"),
+            (59_999, "59.9s"),
+            (60_000, "1m"),
+            (840_000, "14m"),
+            (5_400_000, "1h30m"),
+            (u64::MAX, ">99d"),
+        ];
+        for (ms, expected) in cases {
+            assert_eq!(milliseconds(ms), expected, "{ms}");
         }
     }
 

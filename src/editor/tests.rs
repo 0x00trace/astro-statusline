@@ -363,6 +363,26 @@ fn lists_the_worktree_and_repository_and_inserts_their_placeholders() {
 }
 
 #[test]
+fn inserts_the_cost_s_lines_and_api_time() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Segment(Kind::Cost))
+        .press(&[KeyCode::Enter]);
+    // {added}, {removed} and {api_time} come after {usd}, {rate} and {graph}.
+    for downs in 3..6 {
+        f.typing(" ")
+            .press(&[KeyCode::Tab])
+            .press(&vec![KeyCode::Down; downs])
+            .press(&[KeyCode::Enter]);
+    }
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Cost)).text,
+        "{usd} {added} {removed} {api_time}"
+    );
+    assert!(config::parse(&f.app.doc.text()).is_ok());
+}
+
+#[test]
 fn lists_the_pull_request_and_inserts_its_placeholders() {
     let mut f = Fixture::new(None);
     f.open(Section::Layout);

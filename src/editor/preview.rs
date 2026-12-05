@@ -32,7 +32,7 @@ const MID_SESSION: &str = r#"{
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
-    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000}
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23}
 }"#;
 
 const FRESH: &str = r#"{
@@ -40,7 +40,7 @@ const FRESH: &str = r#"{
     "model": {"display_name": "Opus 5.5"},
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": null, "context_window_size": 200000},
-    "cost": {"total_cost_usd": 0, "total_duration_ms": 4000}
+    "cost": {"total_cost_usd": 0, "total_duration_ms": 4000, "total_api_duration_ms": 0, "total_lines_added": 0, "total_lines_removed": 0}
 }"#;
 
 const NEAR_THE_LIMITS: &str = r#"{
@@ -52,7 +52,7 @@ const NEAR_THE_LIMITS: &str = r#"{
         "five_hour": {"used_percentage": 96, "resets_at": 1800001800},
         "seven_day": {"used_percentage": 83, "resets_at": 1800172800}
     },
-    "cost": {"total_cost_usd": 14.2, "total_duration_ms": 14400000},
+    "cost": {"total_cost_usd": 14.2, "total_duration_ms": 14400000, "total_api_duration_ms": 5400000, "total_lines_added": 2140, "total_lines_removed": 385},
     "pr": {"number": 1234, "url": "https://github.com/you/my-project/pull/1234", "review_state": "changes_requested"}
 }"#;
 
@@ -72,7 +72,7 @@ const IN_A_WORKTREE: &str = r#"{
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
-    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000}
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23}
 }"#;
 
 // Mid-session, outside a repository.
@@ -85,7 +85,7 @@ const OUTSIDE_GIT: &str = r#"{
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
-    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000}
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23}
 }"#;
 
 const NO_SUBSCRIPTION: &str = r#"{
@@ -93,7 +93,7 @@ const NO_SUBSCRIPTION: &str = r#"{
     "model": {"display_name": "Opus 5.5"},
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 30, "total_input_tokens": 60000, "context_window_size": 200000},
-    "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000}
+    "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000, "total_api_duration_ms": 1980000, "total_lines_added": 412, "total_lines_removed": 97}
 }"#;
 
 pub const SCENARIOS: [Scenario; 7] = [

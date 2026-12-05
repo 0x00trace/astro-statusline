@@ -258,7 +258,7 @@ they come and go:
 | `pr` | `{number}` `{review_state}` `{kind}` `{url}` |
 | `context` | `{percent}` `{bar}` `{graph}` `{eta}` `{tokens}` `{size}` `{compact_at}` `{compact_percent}` `{full_percent}` |
 | `five_hour`, `seven_day` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` |
-| `cost` | `{usd}` `{rate}` `{graph}` |
+| `cost` | `{usd}` `{rate}` `{graph}` `{added}` `{removed}` `{api_time}` |
 
 - `{bar}`: the percentage as a bar of `[bar] width` cells. A cell fills for each whole step. On a rate
   limit, `[bar] marker` marks where `{target}` falls: ahead of the fill, you're under pace; inside it,
@@ -281,6 +281,10 @@ they come and go:
 - `{eta}` on the context: when it reaches the auto-compact window, or fills the whole window without
   one, at the rate it grew over the last 15 minutes of work. It doesn't count down while you're idle.
 - `{rate}`: the session's cost per hour so far, idle time included.
+- `{added}`, `{removed}`: lines of code added and removed in the session, such as `156` and `23`.
+  For `+156 -23`, write `+{added} -{removed}`.
+- `{api_time}`: time spent waiting on API responses in the session, such as `2.3s`, `14m`, or
+  `1h30m`.
 - `{host}`, `{owner}`, `{name}` on the repository: from its `origin` remote, such as `github.com`,
   `anthropics`, and `claude-code`. A GitLab project in subgroups has the whole path as its owner,
   such as `group/subgroup`. Claude Code doesn't send the repository without an `origin` remote.

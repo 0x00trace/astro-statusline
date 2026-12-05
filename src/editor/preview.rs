@@ -33,7 +33,8 @@ const MID_SESSION: &str = r#"{
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
-    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23}
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23},
+    "prompt_cache": {"warm": true, "expires_at": 1800000240, "ttl": "5m", "hit_ratio": 0.91}
 }"#;
 
 const FRESH: &str = r#"{
@@ -56,7 +57,8 @@ const NEAR_THE_LIMITS: &str = r#"{
         "seven_day": {"used_percentage": 83, "resets_at": 1800172800}
     },
     "cost": {"total_cost_usd": 14.2, "total_duration_ms": 14400000, "total_api_duration_ms": 5400000, "total_lines_added": 2140, "total_lines_removed": 385},
-    "pr": {"number": 1234, "url": "https://github.com/you/my-project/pull/1234", "review_state": "changes_requested"}
+    "pr": {"number": 1234, "url": "https://github.com/you/my-project/pull/1234", "review_state": "changes_requested"},
+    "prompt_cache": {"warm": true, "expires_at": 1800002700, "ttl": "1h", "hit_ratio": 0.97}
 }"#;
 
 // A worktree session that `claude -w my-feature` started.
@@ -76,7 +78,8 @@ const IN_A_WORKTREE: &str = r#"{
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
-    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23}
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23},
+    "prompt_cache": {"warm": true, "expires_at": 1800000120, "ttl": "5m", "hit_ratio": 0.88}
 }"#;
 
 // Mid-session, outside a repository.
@@ -90,7 +93,8 @@ const OUTSIDE_GIT: &str = r#"{
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
-    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23}
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23},
+    "prompt_cache": {"warm": true, "expires_at": 1800000240, "ttl": "5m", "hit_ratio": 0.91}
 }"#;
 
 const NO_SUBSCRIPTION: &str = r#"{
@@ -99,7 +103,8 @@ const NO_SUBSCRIPTION: &str = r#"{
     "session_name": "add-tests", "effort": {"level": "medium"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "Explanatory"}, "version": "2.1.337",
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 30, "total_input_tokens": 60000, "context_window_size": 200000},
-    "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000, "total_api_duration_ms": 1980000, "total_lines_added": 412, "total_lines_removed": 97}
+    "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000, "total_api_duration_ms": 1980000, "total_lines_added": 412, "total_lines_removed": 97},
+    "prompt_cache": {"warm": false, "expires_at": 1799999700, "ttl": "5m", "hit_ratio": 0.62}
 }"#;
 
 pub const SCENARIOS: [Scenario; 7] = [
@@ -320,6 +325,18 @@ mod tests {
             line(5)
         );
         assert!(!line(6).contains("main"));
+    }
+
+    #[test]
+    fn draws_the_prompt_cache_each_sample_has() {
+        let config = config::parse("segments = [\"cache\"]").unwrap();
+        let line =
+            |index: usize| plain(&to_line(&lines(&config, &SCENARIOS[index], 200).join("\n")));
+        assert_eq!(line(0), "cache warm 4m");
+        // A fresh session has had no response yet.
+        assert_eq!(line(1), "");
+        assert_eq!(line(2), "cache warm 45m");
+        assert_eq!(line(3), "cache cold");
     }
 
     #[test]

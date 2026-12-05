@@ -37,6 +37,7 @@ pub enum Kind {
     FiveHour,
     SevenDay,
     Cost,
+    Cache,
 }
 
 /// What a segment's value is, which decides its usage colors, `[thresholds]`, and `[show_from]`.
@@ -86,7 +87,7 @@ const RATE_LIMIT: &[&str] = &[
 ];
 
 /// Every segment, in the default display order, each at its `Kind`'s place.
-pub const SPECS: [Spec; 11] = [
+pub const SPECS: [Spec; 12] = [
     Spec {
         kind: Kind::Model,
         name: "model",
@@ -243,6 +244,19 @@ pub const SPECS: [Spec; 11] = [
         template: "{usd}",
         measure: Measure::Dollars,
         shown: true,
+    },
+    Spec {
+        kind: Kind::Cache,
+        name: "cache",
+        label: "Prompt cache",
+        placeholders: &["state", "expires_in", "ttl", "hit_ratio"],
+        history: &[],
+        // Ahead of the rest but cost.
+        priority: 42,
+        style: "bright_green",
+        template: "cache {state}[ {expires_in}]",
+        measure: Measure::Text,
+        shown: false,
     },
 ];
 
@@ -624,6 +638,34 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             });
             (text?, None)
         }
+        Kind::Cache => {
+            let cache = session.prompt_cache.as_ref()?;
+            // Seconds until the prefix goes cold, while it's warm. Claude Code runs the status line
+            // again at `expires_at`, so the cache reads cold on time.
+            let left = env
+                .now
+                .zip(cache.expires_at)
+                .map(|(now, expires_at)| expires_at - now as f64);
+            let warm = cache
+                .warm
+                .map(|warm| warm && !left.is_some_and(|left| left <= 0.0));
+            let text = template.render(|key| match key {
+                "state" => warm.map(|warm| if warm { "warm" } else { "cold" }.to_string()),
+                "expires_in" => left
+                    .filter(|left| warm == Some(true) && left.is_finite())
+                    .map(seconds),
+                "ttl" => cache.ttl.clone(),
+                "hit_ratio" => cache
+                    .hit_ratio
+                    .filter(|ratio| ratio.is_finite())
+                    .map(|ratio| percent(ratio * 100.0)),
+                _ => None,
+            })?;
+            if text.iter().all(|(text, _)| text.trim().is_empty()) {
+                return None;
+            }
+            (text, None)
+        }
     };
     // `usage` in a style becomes the usage color of the percentage drawn.
     let resolve = |style: &Style| usage.map_or_else(|| style.clone(), |usage| style.resolve(usage));
@@ -830,6 +872,7 @@ mod tests {
         "output_style": {"name": "default"},
         "agent": {"name": "security-reviewer"},
         "version": "2.1.90",
+        "prompt_cache": {"warm": true, "expires_at": 1738422240, "ttl": "5m", "hit_ratio": 0.91},
         "workspace": {
             "current_dir": "/home/me/proj",
             "project_dir": "/home/me/proj",
@@ -1450,6 +1493,48 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_prompt_cache() {
+        let text = |template, input: &str| text_with(Kind::Cache, template, input);
+        // Four minutes before it goes cold.
+        assert_eq!(
+            text("{state} {expires_in} {ttl} {hit_ratio}", FULL).as_deref(),
+            Some("warm 4m 5m 91%")
+        );
+        let cache = crate::config::parse("segments = [\"cache\"]").unwrap();
+        let shown: Vec<String> = draw(FULL, &cache).iter().map(|s| s.text()).collect();
+        assert_eq!(shown, ["cache warm 4m"]);
+        let cold = r#"{"prompt_cache": {"warm": false, "expires_at": null, "ttl": "1h", "hit_ratio": null}}"#;
+        assert_eq!(
+            text("cache {state}[ {expires_in}]", cold).as_deref(),
+            Some("cache cold")
+        );
+        assert_eq!(text("{ttl}[ {hit_ratio}]", cold).as_deref(), Some("1h"));
+        assert_eq!(text("{hit_ratio}", cold), None);
+        assert_eq!(text("{expires_in}", cold), None);
+        // Once expires_at has passed, the cache reads cold, whatever warm says, and has no time
+        // left.
+        let passed = FULL.replace("1738422240", &NOW.to_string());
+        assert_eq!(
+            text("{state}[ {expires_in}]", &passed).as_deref(),
+            Some("cold")
+        );
+        // Warm without an expiry is warm with no countdown.
+        let no_expiry = r#"{"prompt_cache": {"warm": true, "expires_at": null}}"#;
+        assert_eq!(
+            text("{state}[ {expires_in}]", no_expiry).as_deref(),
+            Some("warm")
+        );
+        // A whole percent, rounded.
+        let ratio = |ratio: &str| {
+            let input = format!(r#"{{"prompt_cache": {{"hit_ratio": {ratio}}}}}"#);
+            text_with(Kind::Cache, "{hit_ratio}", &input)
+        };
+        assert_eq!(ratio("0").as_deref(), Some("0%"));
+        assert_eq!(ratio("0.005").as_deref(), Some("1%"));
+        assert_eq!(ratio("1").as_deref(), Some("100%"));
+    }
+
+    #[test]
     fn leaves_out_segments_without_data() {
         assert!(texts("{}").is_empty());
         assert_eq!(texts(r#"{"cwd": "/"}"#), Vec::<String>::new());
@@ -1461,6 +1546,15 @@ mod tests {
         }"#;
         assert_eq!(texts(early), ["7d 3%"]);
         let extras = crate::config::parse("segments = [\"repo\", \"worktree\", \"pr\"]").unwrap();
+        let cache = crate::config::parse("segments = [\"cache\"]").unwrap();
+        for input in [
+            "{}",
+            r#"{"prompt_cache": null}"#,
+            r#"{"prompt_cache": {}}"#,
+            r#"{"prompt_cache": {"warm": "yes", "ttl": ""}}"#,
+        ] {
+            assert!(draw(input, &cache).is_empty(), "{input}");
+        }
         // Each session detail on its own, so a missing one hides the segment.
         let mut session = crate::config::parse("segments = [\"session\"]").unwrap();
         for input in [

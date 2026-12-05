@@ -4,16 +4,18 @@
 
 use std::fs;
 use std::io;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde::Deserialize;
-use serde::de::{self, Deserializer};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::dirs;
 use crate::history;
 use crate::render::SeparatorStyle;
-use crate::segments::{Item, Kind};
+use crate::segments::{Item, Kind, Measure, SPECS, Spec};
 use crate::style::Style;
 use crate::template::Template;
 
@@ -326,45 +328,202 @@ pub fn parse_directory_mode(text: &str) -> Result<DirectoryMode, String> {
     ))
 }
 
-/// The most columns each segment may take; a longer one is cut short with an ellipsis. A segment
-/// without one takes what it needs.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct MaxWidth {
-    #[serde(deserialize_with = "max_width")]
-    pub model: Option<u16>,
-    #[serde(deserialize_with = "max_width")]
-    pub directory: Option<u16>,
-    #[serde(deserialize_with = "max_width")]
-    pub branch: Option<u16>,
-    #[serde(deserialize_with = "max_width")]
-    pub context: Option<u16>,
-    #[serde(deserialize_with = "max_width")]
-    pub five_hour: Option<u16>,
-    #[serde(deserialize_with = "max_width")]
-    pub seven_day: Option<u16>,
-    #[serde(deserialize_with = "max_width")]
-    pub cost: Option<u16>,
-}
+/// A value for some or all segments, at each segment's place in `SPECS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerSegment<T>(Vec<Option<T>>);
 
-impl MaxWidth {
-    pub fn get(&self, kind: Kind) -> Option<u16> {
-        match kind {
-            Kind::Model => self.model,
-            Kind::Directory => self.directory,
-            Kind::Branch => self.branch,
-            Kind::Context => self.context,
-            Kind::FiveHour => self.five_hour,
-            Kind::SevenDay => self.seven_day,
-            Kind::Cost => self.cost,
-        }
+impl<T> PerSegment<T> {
+    /// Each segment's value from its spec.
+    fn from_specs(value: impl Fn(&Spec) -> Option<T>) -> Self {
+        PerSegment(SPECS.iter().map(value).collect())
+    }
+
+    pub fn get(&self, kind: Kind) -> Option<&T> {
+        self.0[kind as usize].as_ref()
+    }
+
+    pub fn set(&mut self, kind: Kind, value: T) {
+        self.0[kind as usize] = Some(value);
     }
 }
 
-fn max_width<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u16>, D::Error> {
-    check_max_width(u64::deserialize(deserializer)?)
-        .map(Some)
-        .map_err(de::Error::custom)
+impl<T> Default for PerSegment<T> {
+    fn default() -> Self {
+        PerSegment::from_specs(|_| None)
+    }
+}
+
+/// A config table whose keys are segment names, and perhaps a few other keys.
+trait SegmentTable: Default {
+    /// The struct's name, for serde.
+    const NAME: &'static str;
+
+    /// Whether the table has a key for segment `kind`.
+    fn has(kind: Kind) -> bool;
+
+    /// Every key, in the order an unknown key's error lists them.
+    fn keys() -> &'static [&'static str];
+
+    /// Reads the value of segment `kind`'s key.
+    fn read_segment<'de, D: Deserializer<'de>>(
+        &mut self,
+        kind: Kind,
+        value: D,
+    ) -> Result<(), D::Error>;
+
+    /// Reads the value of `key`, one of `keys` that isn't a segment.
+    fn read_other<'de, D: Deserializer<'de>>(
+        &mut self,
+        key: &str,
+        value: D,
+    ) -> Result<(), D::Error> {
+        let _ = (key, value);
+        unreachable!("the table has no other keys")
+    }
+}
+
+/// The names of the segments `has` takes, with `before` ahead of them and `after` behind.
+fn table_keys(
+    has: fn(Kind) -> bool,
+    before: &[&'static str],
+    after: &[&'static str],
+) -> Vec<&'static str> {
+    let segments = Kind::ALL
+        .into_iter()
+        .filter(|&kind| has(kind))
+        .map(Kind::name);
+    before
+        .iter()
+        .copied()
+        .chain(segments)
+        .chain(after.iter().copied())
+        .collect()
+}
+
+/// Reads a segment table, starting from its defaults, as serde's derive would read a struct with
+/// a field for each key: a table, or a list of values in the keys' order.
+fn read_table<'de, D: Deserializer<'de>, T: SegmentTable>(deserializer: D) -> Result<T, D::Error> {
+    struct Table<T>(PhantomData<T>);
+
+    impl<'de, T: SegmentTable> de::Visitor<'de> for Table<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            write!(f, "struct {}", T::NAME)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<T, A::Error> {
+            let mut table = T::default();
+            while let Some(key) = map.next_key_seed(Key::<T>(PhantomData))? {
+                map.next_value_seed(Value(&mut table, key))?;
+            }
+            Ok(table)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<T, A::Error> {
+            let mut table = T::default();
+            for &key in T::keys() {
+                if seq.next_element_seed(Value(&mut table, key))?.is_none() {
+                    break;
+                }
+            }
+            Ok(table)
+        }
+    }
+
+    /// A key, checked as it's read so a mistake is reported at the key.
+    struct Key<T>(PhantomData<T>);
+
+    impl<'de, T: SegmentTable> DeserializeSeed<'de> for Key<T> {
+        type Value = &'static str;
+
+        fn deserialize<D: Deserializer<'de>>(
+            self,
+            deserializer: D,
+        ) -> Result<Self::Value, D::Error> {
+            deserializer.deserialize_identifier(self)
+        }
+    }
+
+    impl<'de, T: SegmentTable> de::Visitor<'de> for Key<T> {
+        type Value = &'static str;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("field identifier")
+        }
+
+        fn visit_str<E: de::Error>(self, key: &str) -> Result<Self::Value, E> {
+            let keys = T::keys();
+            keys.iter()
+                .find(|known| **known == key)
+                .copied()
+                .ok_or_else(|| E::unknown_field(key, keys))
+        }
+    }
+
+    /// The value of a key, read into the table.
+    struct Value<'a, T>(&'a mut T, &'static str);
+
+    impl<'de, T: SegmentTable> DeserializeSeed<'de> for Value<'_, T> {
+        type Value = ();
+
+        fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+            let Value(table, key) = self;
+            match Kind::from_name(key) {
+                Some(kind) if T::has(kind) => table.read_segment(kind, deserializer),
+                _ => table.read_other(key, deserializer),
+            }
+        }
+    }
+
+    deserializer.deserialize_struct(T::NAME, T::keys(), Table(PhantomData))
+}
+
+/// Reads `value` as a `T` and checks it, so a mistake is reported at the value.
+fn checked<'de, D: Deserializer<'de>, T: Deserialize<'de>, U>(
+    value: D,
+    check: impl FnOnce(T) -> Result<U, String>,
+) -> Result<U, D::Error> {
+    check(T::deserialize(value)?).map_err(de::Error::custom)
+}
+
+/// The most columns each segment may take; a longer one is cut short with an ellipsis. A segment
+/// without one takes what it needs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaxWidth(PerSegment<u16>);
+
+impl MaxWidth {
+    pub fn get(&self, kind: Kind) -> Option<u16> {
+        self.0.get(kind).copied()
+    }
+}
+
+impl SegmentTable for MaxWidth {
+    const NAME: &'static str = "MaxWidth";
+
+    fn has(_: Kind) -> bool {
+        true
+    }
+
+    fn keys() -> &'static [&'static str] {
+        static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| table_keys(MaxWidth::has, &[], &[]));
+        &KEYS
+    }
+
+    fn read_segment<'de, D: Deserializer<'de>>(
+        &mut self,
+        kind: Kind,
+        value: D,
+    ) -> Result<(), D::Error> {
+        self.0.set(kind, checked(value, check_max_width)?);
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for MaxWidth {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_table(deserializer)
+    }
 }
 
 /// Checks a `[max_width]` value.
@@ -375,39 +534,44 @@ pub fn check_max_width(width: u64) -> Result<u16, String> {
         .ok_or_else(|| format!("max_width {width} isn't from 1 to 500"))
 }
 
-/// The value from which a segment shows: a percent for the context and rate limits, dollars for
-/// the cost. A segment without one always shows.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ShowFrom {
-    #[serde(deserialize_with = "show_from")]
-    pub context: Option<f64>,
-    #[serde(deserialize_with = "show_from")]
-    pub five_hour: Option<f64>,
-    #[serde(deserialize_with = "show_from")]
-    pub seven_day: Option<f64>,
-    #[serde(deserialize_with = "show_from")]
-    pub cost: Option<f64>,
-}
+/// The value from which a segment shows: a percent for a percentage, dollars for dollars. A
+/// segment without one always shows.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShowFrom(PerSegment<f64>);
 
 impl ShowFrom {
     /// Whether `kind` shows at `value`.
     pub fn shows(&self, kind: Kind, value: f64) -> bool {
-        let from = match kind {
-            Kind::Context => self.context,
-            Kind::FiveHour => self.five_hour,
-            Kind::SevenDay => self.seven_day,
-            Kind::Cost => self.cost,
-            Kind::Model | Kind::Directory | Kind::Branch => None,
-        };
-        from.is_none_or(|from| value >= from)
+        self.0.get(kind).is_none_or(|&from| value >= from)
     }
 }
 
-fn show_from<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
-    check_show_from(f64::deserialize(deserializer)?)
-        .map(Some)
-        .map_err(de::Error::custom)
+impl SegmentTable for ShowFrom {
+    const NAME: &'static str = "ShowFrom";
+
+    fn has(kind: Kind) -> bool {
+        kind.spec().measure != Measure::Text
+    }
+
+    fn keys() -> &'static [&'static str] {
+        static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| table_keys(ShowFrom::has, &[], &[]));
+        &KEYS
+    }
+
+    fn read_segment<'de, D: Deserializer<'de>>(
+        &mut self,
+        kind: Kind,
+        value: D,
+    ) -> Result<(), D::Error> {
+        self.0.set(kind, checked(value, check_show_from)?);
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for ShowFrom {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_table(deserializer)
+    }
 }
 
 /// Checks a `[show_from]` value.
@@ -419,56 +583,86 @@ pub fn check_show_from(value: f64) -> Result<f64, String> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Colors {
-    #[serde(deserialize_with = "plain_style")]
-    pub model: Style,
-    #[serde(deserialize_with = "plain_style")]
-    pub directory: Style,
-    #[serde(deserialize_with = "plain_style")]
-    pub branch: Style,
-    pub context: Style,
-    pub five_hour: Style,
-    pub seven_day: Style,
-    #[serde(deserialize_with = "plain_style")]
-    pub cost: Style,
-    #[serde(deserialize_with = "separator_style")]
+    /// Every segment's style.
+    segments: PerSegment<Style>,
     pub separator: SeparatorStyle,
-    /// Context and rate-limit percentages below their medium threshold.
-    #[serde(deserialize_with = "plain_style")]
+    /// Percentages below their medium threshold.
     pub usage_low: Style,
-    /// Context and rate-limit percentages from their medium threshold up to their high one.
-    #[serde(deserialize_with = "plain_style")]
+    /// Percentages from their medium threshold up to their high one.
     pub usage_medium: Style,
-    /// Context and rate-limit percentages from their high threshold up.
-    #[serde(deserialize_with = "plain_style")]
+    /// Percentages from their high threshold up.
     pub usage_high: Style,
 }
 
 impl Colors {
     /// The style of segment `kind`.
     pub fn get(&self, kind: Kind) -> &Style {
-        match kind {
-            Kind::Model => &self.model,
-            Kind::Directory => &self.directory,
-            Kind::Branch => &self.branch,
-            Kind::Context => &self.context,
-            Kind::FiveHour => &self.five_hour,
-            Kind::SevenDay => &self.seven_day,
-            Kind::Cost => &self.cost,
-        }
+        self.segments.get(kind).expect("every segment has a style")
+    }
+
+    pub fn set(&mut self, kind: Kind, style: Style) {
+        self.segments.set(kind, style);
     }
 }
 
-fn plain_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Style, D::Error> {
-    let style = Style::deserialize(deserializer)?;
-    check_plain_style(&style).map_err(de::Error::custom)?;
-    Ok(style)
+impl SegmentTable for Colors {
+    const NAME: &'static str = "Colors";
+
+    fn has(_: Kind) -> bool {
+        true
+    }
+
+    fn keys() -> &'static [&'static str] {
+        static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| {
+            table_keys(
+                Colors::has,
+                &[],
+                &["separator", "usage_low", "usage_medium", "usage_high"],
+            )
+        });
+        &KEYS
+    }
+
+    fn read_segment<'de, D: Deserializer<'de>>(
+        &mut self,
+        kind: Kind,
+        value: D,
+    ) -> Result<(), D::Error> {
+        let style = checked(value, |style: Style| {
+            // A segment without a percentage has no usage color to take.
+            if !kind.has_usage() {
+                check_plain_style(&style)?;
+            }
+            Ok(style)
+        })?;
+        self.set(kind, style);
+        Ok(())
+    }
+
+    fn read_other<'de, D: Deserializer<'de>>(
+        &mut self,
+        key: &str,
+        value: D,
+    ) -> Result<(), D::Error> {
+        let plain = |style: Style| check_plain_style(&style).map(|()| style);
+        match key {
+            "separator" => {
+                self.separator = checked(value, |text: String| parse_separator_style(&text))?;
+            }
+            "usage_low" => self.usage_low = checked(value, plain)?,
+            "usage_medium" => self.usage_medium = checked(value, plain)?,
+            _ => self.usage_high = checked(value, plain)?,
+        }
+        Ok(())
+    }
 }
 
-fn separator_style<'de, D: Deserializer<'de>>(deserializer: D) -> Result<SeparatorStyle, D::Error> {
-    parse_separator_style(&String::deserialize(deserializer)?).map_err(de::Error::custom)
+impl<'de> Deserialize<'de> for Colors {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_table(deserializer)
+    }
 }
 
 /// Reads `colors.separator`: a style, or `powerline`.
@@ -484,51 +678,76 @@ pub fn parse_separator_style(text: &str) -> Result<SeparatorStyle, String> {
 /// Checks a style drawn without a percentage, which has no usage color to take.
 pub fn check_plain_style(style: &Style) -> Result<(), String> {
     if style.uses_usage() {
-        return Err(
-            "usage is only for the context, five_hour, and seven_day styles and templates"
-                .to_string(),
-        );
+        let percentages: Vec<&str> = Kind::ALL
+            .into_iter()
+            .filter(|kind| kind.has_usage())
+            .map(Kind::name)
+            .collect();
+        return Err(format!(
+            "usage is only for the {} styles and templates",
+            listed(&percentages)
+        ));
     }
     Ok(())
 }
 
+/// `names` as a sentence lists them: `a`, `a and b`, or `a, b, and c`.
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
 /// Where each percentage segment turns from its low to its medium usage color, and from medium to
 /// high, as whole percents.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Thresholds {
-    #[serde(deserialize_with = "threshold_pair")]
-    pub context: [u8; 2],
-    #[serde(deserialize_with = "threshold_pair")]
-    pub five_hour: [u8; 2],
-    #[serde(deserialize_with = "threshold_pair")]
-    pub seven_day: [u8; 2],
-}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thresholds(PerSegment<[u8; 2]>);
 
 impl Default for Thresholds {
     fn default() -> Self {
-        Thresholds {
-            context: [50, 80],
-            five_hour: [50, 80],
-            seven_day: [50, 80],
-        }
+        Thresholds(PerSegment::from_specs(|spec| {
+            (spec.measure == Measure::Percent).then_some([50, 80])
+        }))
     }
 }
 
 impl Thresholds {
     /// The thresholds for `kind`, or `None` for a segment without a percentage.
     pub fn get(&self, kind: Kind) -> Option<[u8; 2]> {
-        match kind {
-            Kind::Context => Some(self.context),
-            Kind::FiveHour => Some(self.five_hour),
-            Kind::SevenDay => Some(self.seven_day),
-            Kind::Model | Kind::Directory | Kind::Branch | Kind::Cost => None,
-        }
+        self.0.get(kind).copied()
     }
 }
 
-fn threshold_pair<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 2], D::Error> {
-    check_thresholds(&Vec::<i64>::deserialize(deserializer)?).map_err(de::Error::custom)
+impl SegmentTable for Thresholds {
+    const NAME: &'static str = "Thresholds";
+
+    fn has(kind: Kind) -> bool {
+        kind.has_usage()
+    }
+
+    fn keys() -> &'static [&'static str] {
+        static KEYS: LazyLock<Vec<&str>> = LazyLock::new(|| table_keys(Thresholds::has, &[], &[]));
+        &KEYS
+    }
+
+    fn read_segment<'de, D: Deserializer<'de>>(
+        &mut self,
+        kind: Kind,
+        value: D,
+    ) -> Result<(), D::Error> {
+        let pair = checked(value, |pair: Vec<i64>| check_thresholds(&pair))?;
+        self.0.set(kind, pair);
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for Thresholds {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_table(deserializer)
+    }
 }
 
 /// Checks a pair of thresholds: two whole percents, the first no larger than the second.
@@ -551,25 +770,47 @@ pub fn check_thresholds(pair: &[i64]) -> Result<[u8; 2], String> {
 
 /// The text of each part of the line. Each segment's template is checked against the
 /// placeholders that segment has, so a mistake is reported with its line and column.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Format {
     /// Drawn between segments, in `colors.separator`.
     pub separator: Separators,
-    #[serde(deserialize_with = "model_template")]
-    pub model: Template,
-    #[serde(deserialize_with = "directory_template")]
-    pub directory: Template,
-    #[serde(deserialize_with = "branch_template")]
-    pub branch: Template,
-    #[serde(deserialize_with = "context_template")]
-    pub context: Template,
-    #[serde(deserialize_with = "five_hour_template")]
-    pub five_hour: Template,
-    #[serde(deserialize_with = "seven_day_template")]
-    pub seven_day: Template,
-    #[serde(deserialize_with = "cost_template")]
-    pub cost: Template,
+    /// Every segment's template.
+    templates: PerSegment<Template>,
+}
+
+impl SegmentTable for Format {
+    const NAME: &'static str = "Format";
+
+    fn has(_: Kind) -> bool {
+        true
+    }
+
+    fn keys() -> &'static [&'static str] {
+        static KEYS: LazyLock<Vec<&str>> =
+            LazyLock::new(|| table_keys(Format::has, &["separator"], &[]));
+        &KEYS
+    }
+
+    fn read_segment<'de, D: Deserializer<'de>>(
+        &mut self,
+        kind: Kind,
+        value: D,
+    ) -> Result<(), D::Error> {
+        let template = checked(value, |text: String| kind.parse_template(&text))?;
+        self.set(kind, template);
+        Ok(())
+    }
+
+    fn read_other<'de, D: Deserializer<'de>>(&mut self, _: &str, value: D) -> Result<(), D::Error> {
+        self.separator = Separators::deserialize(value)?;
+        Ok(())
+    }
+}
+
+impl<'de> Deserialize<'de> for Format {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_table(deserializer)
+    }
 }
 
 /// The separator of each row, written as one text for every row or a list with one per row.
@@ -704,12 +945,12 @@ impl Config {
         self.rows().into_iter().flatten().any(|shown| shown == kind)
     }
 
-    /// Whether any segment shown needs the session's history: for a graph, or for the context
-    /// segment's fill prediction.
+    /// Whether any segment shown uses a placeholder that needs the session's history, such as a
+    /// graph.
     pub fn needs_history(&self) -> bool {
         self.rows().into_iter().flatten().any(|kind| {
             let template = self.format.template(kind);
-            template.uses("graph") || (kind == Kind::Context && template.uses("eta"))
+            kind.spec().history.iter().any(|name| template.uses(name))
         })
     }
 }
@@ -717,15 +958,13 @@ impl Config {
 impl Format {
     /// The template for `kind`.
     pub fn template(&self, kind: Kind) -> &Template {
-        match kind {
-            Kind::Model => &self.model,
-            Kind::Directory => &self.directory,
-            Kind::Branch => &self.branch,
-            Kind::Context => &self.context,
-            Kind::FiveHour => &self.five_hour,
-            Kind::SevenDay => &self.seven_day,
-            Kind::Cost => &self.cost,
-        }
+        self.templates
+            .get(kind)
+            .expect("every segment has a template")
+    }
+
+    pub fn set(&mut self, kind: Kind, template: Template) {
+        self.templates.set(kind, template);
     }
 }
 
@@ -813,65 +1052,24 @@ pub fn check_cell(text: &str) -> Result<(), String> {
 
 impl Default for Format {
     fn default() -> Self {
-        let template =
-            |kind: Kind, text: &str| kind.parse_template(text).expect("default templates parse");
         Format {
             separator: Separators(vec![" │ ".to_string()]),
-            model: template(Kind::Model, "{name}"),
-            directory: template(Kind::Directory, "{name}"),
-            branch: template(Kind::Branch, "{branch}"),
-            context: template(Kind::Context, "ctx {percent}"),
-            five_hour: template(Kind::FiveHour, "5h {percent}"),
-            seven_day: template(Kind::SevenDay, "7d {percent}"),
-            cost: template(Kind::Cost, "{usd}"),
+            templates: PerSegment::from_specs(|spec| {
+                Some(
+                    spec.kind
+                        .parse_template(spec.template)
+                        .expect("default templates parse"),
+                )
+            }),
         }
     }
-}
-
-fn template<'de, D: Deserializer<'de>>(deserializer: D, kind: Kind) -> Result<Template, D::Error> {
-    let text = String::deserialize(deserializer)?;
-    kind.parse_template(&text).map_err(de::Error::custom)
-}
-
-fn model_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::Model)
-}
-
-fn directory_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::Directory)
-}
-
-fn branch_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::Branch)
-}
-
-fn context_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::Context)
-}
-
-fn five_hour_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::FiveHour)
-}
-
-fn seven_day_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::SevenDay)
-}
-
-fn cost_template<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Template, D::Error> {
-    template(deserializer, Kind::Cost)
 }
 
 impl Default for Colors {
     fn default() -> Self {
         let style = |text: &str| text.parse().expect("default styles parse");
         Colors {
-            model: style("cyan"),
-            directory: style("blue"),
-            branch: style("magenta"),
-            context: style("usage"),
-            five_hour: style("usage"),
-            seven_day: style("usage"),
-            cost: style("dim"),
+            segments: PerSegment::from_specs(|spec| Some(style(spec.style))),
             separator: SeparatorStyle::Styled(style("dim")),
             usage_low: style("green"),
             usage_medium: style("yellow"),
@@ -953,6 +1151,66 @@ mod tests {
             Config::default()
         );
         assert_eq!(parse("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn the_defaults_name_every_segment() {
+        let defaults: toml::Table = DEFAULTS.parse().unwrap();
+        let section = |name: &str| defaults[name].as_table().unwrap().clone();
+        let (colors, format, thresholds) =
+            (section("colors"), section("format"), section("thresholds"));
+        for spec in &SPECS {
+            let name = spec.name;
+            assert_eq!(
+                colors.get(name).and_then(|v| v.as_str()),
+                Some(spec.style),
+                "{name}"
+            );
+            assert_eq!(
+                format.get(name).and_then(|v| v.as_str()),
+                Some(spec.template),
+                "{name}"
+            );
+            let percent = spec.measure == Measure::Percent;
+            assert_eq!(thresholds.contains_key(name), percent, "{name}");
+        }
+        let shown: Vec<&str> = Item::DEFAULT.iter().map(|item| item.name()).collect();
+        let segments: Vec<&str> = defaults["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| name.as_str().unwrap())
+            .collect();
+        assert_eq!(segments, shown);
+        // The comments that list segments, read as one line.
+        let text = DEFAULTS.replace("\n# ", " ");
+        let order: Vec<&str> = Config::default()
+            .drop_sequence()
+            .into_iter()
+            .map(Kind::name)
+            .collect();
+        let (last, rest) = order.split_last().unwrap();
+        let drop_order = format!("order: {}, and {last} last.", rest.join(", "));
+        assert!(
+            text.contains(&drop_order),
+            "DEFAULTS should say {drop_order:?}"
+        );
+        let measured = |measure| -> Vec<&str> {
+            SPECS
+                .iter()
+                .filter(|spec| spec.measure == measure)
+                .map(|spec| spec.name)
+                .collect()
+        };
+        let show_from = format!(
+            "a percent for {}, and dollars for {},",
+            listed(&measured(Measure::Percent)),
+            listed(&measured(Measure::Dollars))
+        );
+        assert!(
+            text.contains(&show_from),
+            "DEFAULTS should say {show_from:?}"
+        );
     }
 
     #[test]
@@ -1072,8 +1330,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.rows(), [[Kind::Context, Kind::Model]]);
-        assert_eq!(config.colors.model, style("bold #ff8700"));
-        assert_eq!(config.colors.branch, style("magenta"));
+        assert_eq!(*config.colors.get(Kind::Model), style("bold #ff8700"));
+        assert_eq!(*config.colors.get(Kind::Branch), style("magenta"));
         assert_eq!(parse("segments = []").unwrap().rows(), [&[]]);
         assert_eq!(
             parse("format.separator = \"\"")

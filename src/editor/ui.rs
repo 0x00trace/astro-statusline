@@ -19,7 +19,7 @@ use super::{
     layout_items,
 };
 use crate::config::Config;
-use crate::segments::Kind;
+use crate::segments::{Kind, Measure};
 
 const MIN_WIDTH: u16 = 72;
 const MIN_HEIGHT: u16 = 20;
@@ -167,15 +167,7 @@ fn section_title(section: Section) -> &'static str {
 }
 
 fn segment_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Model => "Model",
-        Kind::Directory => "Directory",
-        Kind::Branch => "Branch",
-        Kind::Context => "Context",
-        Kind::FiveHour => "5-hour limit",
-        Kind::SevenDay => "7-day limit",
-        Kind::Cost => "Cost",
-    }
+    kind.spec().label
 }
 
 fn draw_sections(frame: &mut Frame, app: &App, area: Rect) {
@@ -363,10 +355,10 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
                 dim(),
             ));
         }
-        let unit = match kind {
-            Kind::Cost => Some("dollars"),
-            Kind::Context | Kind::FiveHour | Kind::SevenDay => Some("percent"),
-            Kind::Model | Kind::Directory | Kind::Branch => None,
+        let unit = match kind.spec().measure {
+            Measure::Dollars => Some("dollars"),
+            Measure::Percent => Some("percent"),
+            Measure::Text => None,
         };
         if let Some(unit) = unit {
             lines.push(Line::styled(

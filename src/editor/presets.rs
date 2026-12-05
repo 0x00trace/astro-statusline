@@ -142,16 +142,16 @@ mod tests {
         // Added back in Layout, the 5-hour limit takes the preset's look.
         let powerline = config::parse(POWERLINE).unwrap();
         assert_eq!(
-            powerline.colors.five_hour,
+            *powerline.colors.get(Kind::FiveHour),
             "black on usage".parse().unwrap()
         );
         assert_eq!(
-            powerline.format.five_hour,
+            *powerline.format.template(Kind::FiveHour),
             Kind::FiveHour
                 .parse_template(" 5h {percent:bold black} ")
                 .unwrap()
         );
         let dashboard = config::parse(DASHBOARD).unwrap();
-        assert!(dashboard.format.five_hour.uses("eta"));
+        assert!(dashboard.format.template(Kind::FiveHour).uses("eta"));
     }
 }

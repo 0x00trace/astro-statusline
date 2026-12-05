@@ -19,6 +19,9 @@ use crate::units;
 
 /// A segment the config can name. Each keeps its priority wherever it sits in the line, so a
 /// narrow terminal drops the same segments first.
+///
+/// To add a segment: a variant here, its entry in `SPECS` at the same place, its arm in
+/// `segment`, and its lines in `config::DEFAULTS` and the README, which tests check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -31,6 +34,177 @@ pub enum Kind {
     Cost,
 }
 
+/// What a segment's value is, which decides its usage colors, `[thresholds]`, and `[show_from]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    /// Text, with nothing to compare.
+    Text,
+    /// A percentage, with usage colors, `[thresholds]`, and `[show_from]` in percent.
+    Percent,
+    /// Dollars, with `[show_from]` in dollars.
+    Dollars,
+}
+
+/// Everything about a segment but how `segment` draws it.
+#[derive(Debug)]
+pub struct Spec {
+    pub kind: Kind,
+    /// Its key in the config file.
+    pub name: &'static str,
+    /// Its name in the editor.
+    pub label: &'static str,
+    /// The placeholders its template can use. `segment` fills each one.
+    pub placeholders: &'static [&'static str],
+    /// The placeholders that need the session's history.
+    pub history: &'static [&'static str],
+    /// Where it stands when a row is too wide: lower drops first, unless `drop_order` says
+    /// otherwise.
+    pub priority: u8,
+    /// Its default style and template, as `config::DEFAULTS` writes them.
+    pub style: &'static str,
+    pub template: &'static str,
+    pub measure: Measure,
+    /// Whether the default layout shows it.
+    pub shown: bool,
+}
+
+/// The rate limits' placeholders.
+const RATE_LIMIT: &[&str] = &[
+    "percent",
+    "bar",
+    "graph",
+    "resets_in",
+    "projected",
+    "eta",
+    "target",
+    "delta",
+];
+
+/// Every segment, in the default display order, each at its `Kind`'s place.
+pub const SPECS: [Spec; 7] = [
+    Spec {
+        kind: Kind::Model,
+        name: "model",
+        label: "Model",
+        placeholders: &["name"],
+        history: &[],
+        priority: 90,
+        style: "cyan",
+        template: "{name}",
+        measure: Measure::Text,
+        shown: true,
+    },
+    Spec {
+        kind: Kind::Directory,
+        name: "directory",
+        label: "Directory",
+        placeholders: &["name"],
+        history: &[],
+        priority: 80,
+        style: "blue",
+        template: "{name}",
+        measure: Measure::Text,
+        shown: true,
+    },
+    Spec {
+        kind: Kind::Branch,
+        name: "branch",
+        label: "Branch",
+        placeholders: &["branch"],
+        history: &[],
+        priority: 70,
+        style: "magenta",
+        template: "{branch}",
+        measure: Measure::Text,
+        shown: true,
+    },
+    Spec {
+        kind: Kind::Context,
+        name: "context",
+        label: "Context",
+        placeholders: &[
+            "percent",
+            "bar",
+            "graph",
+            "eta",
+            "tokens",
+            "size",
+            "compact_at",
+            "compact_percent",
+            "full_percent",
+        ],
+        // The context's eta comes from how fast it filled.
+        history: &["graph", "eta"],
+        // Last to drop.
+        priority: 100,
+        style: "usage",
+        template: "ctx {percent}",
+        measure: Measure::Percent,
+        shown: true,
+    },
+    Spec {
+        kind: Kind::FiveHour,
+        name: "five_hour",
+        label: "5-hour limit",
+        placeholders: RATE_LIMIT,
+        // A rate limit's eta comes from its reset time.
+        history: &["graph"],
+        priority: 60,
+        style: "usage",
+        template: "5h {percent}",
+        measure: Measure::Percent,
+        // Claude Code doesn't send a 5-hour limit while 5-hour limits are gone.
+        shown: false,
+    },
+    Spec {
+        kind: Kind::SevenDay,
+        name: "seven_day",
+        label: "7-day limit",
+        placeholders: RATE_LIMIT,
+        history: &["graph"],
+        priority: 50,
+        style: "usage",
+        template: "7d {percent}",
+        measure: Measure::Percent,
+        shown: true,
+    },
+    Spec {
+        kind: Kind::Cost,
+        name: "cost",
+        label: "Cost",
+        placeholders: &["usd", "rate", "graph"],
+        history: &["graph"],
+        priority: 40,
+        style: "dim",
+        template: "{usd}",
+        measure: Measure::Dollars,
+        shown: true,
+    },
+];
+
+/// The names a row can hold: every segment, and `fill`.
+const ITEM_NAMES: [&str; SPECS.len() + 1] = {
+    let mut names = ["fill"; SPECS.len() + 1];
+    let mut i = 0;
+    while i < SPECS.len() {
+        names[i] = SPECS[i].name;
+        i += 1;
+    }
+    names
+};
+
+/// How many segments the default layout shows.
+const SHOWN: usize = {
+    let (mut count, mut i) = (0, 0);
+    while i < SPECS.len() {
+        if SPECS[i].shown {
+            count += 1;
+        }
+        i += 1;
+    }
+    count
+};
+
 /// An entry of a row: a segment, or `fill`, which pushes what follows it to the right edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
@@ -39,16 +213,20 @@ pub enum Item {
 }
 
 impl Item {
-    /// The default layout: one row of every segment but the 5-hour limit, which Claude Code
-    /// doesn't send while 5-hour limits are gone. A config can still name `five_hour`.
-    pub const DEFAULT: [Item; 6] = [
-        Item::Segment(Kind::Model),
-        Item::Segment(Kind::Directory),
-        Item::Segment(Kind::Branch),
-        Item::Segment(Kind::Context),
-        Item::Segment(Kind::SevenDay),
-        Item::Segment(Kind::Cost),
-    ];
+    /// The default layout: one row of the segments `SPECS` marks shown. A config can still
+    /// name the rest.
+    pub const DEFAULT: [Item; SHOWN] = {
+        let mut items = [Item::Fill; SHOWN];
+        let (mut shown, mut i) = (0, 0);
+        while i < SPECS.len() {
+            if SPECS[i].shown {
+                items[shown] = Item::Segment(SPECS[i].kind);
+                shown += 1;
+            }
+            i += 1;
+        }
+        items
+    };
 
     pub fn kind(self) -> Option<Kind> {
         match self {
@@ -80,44 +258,31 @@ impl PartialEq<Kind> for Item {
 
 impl<'de> Deserialize<'de> for Item {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        const NAMES: [&str; 8] = [
-            "model",
-            "directory",
-            "branch",
-            "context",
-            "five_hour",
-            "seven_day",
-            "cost",
-            "fill",
-        ];
         let name = String::deserialize(deserializer)?;
-        Item::from_name(&name).ok_or_else(|| serde::de::Error::unknown_variant(&name, &NAMES))
+        Item::from_name(&name).ok_or_else(|| serde::de::Error::unknown_variant(&name, &ITEM_NAMES))
     }
 }
 
 impl Kind {
     /// Every segment, in the default display order.
-    pub const ALL: [Kind; 7] = [
-        Kind::Model,
-        Kind::Directory,
-        Kind::Branch,
-        Kind::Context,
-        Kind::FiveHour,
-        Kind::SevenDay,
-        Kind::Cost,
-    ];
+    pub const ALL: [Kind; SPECS.len()] = {
+        let mut all = [SPECS[0].kind; SPECS.len()];
+        let mut i = 0;
+        while i < SPECS.len() {
+            all[i] = SPECS[i].kind;
+            i += 1;
+        }
+        all
+    };
+
+    /// Everything about the segment but how it's drawn.
+    pub fn spec(self) -> &'static Spec {
+        &SPECS[self as usize]
+    }
 
     /// The segment's name in the config file.
     pub fn name(self) -> &'static str {
-        match self {
-            Kind::Model => "model",
-            Kind::Directory => "directory",
-            Kind::Branch => "branch",
-            Kind::Context => "context",
-            Kind::FiveHour => "five_hour",
-            Kind::SevenDay => "seven_day",
-            Kind::Cost => "cost",
-        }
+        self.spec().name
     }
 
     /// The segment the config file calls `name`.
@@ -127,7 +292,7 @@ impl Kind {
 
     /// Whether the segment shows a percentage, and so has usage colors.
     pub fn has_usage(self) -> bool {
-        matches!(self, Kind::Context | Kind::FiveHour | Kind::SevenDay)
+        self.spec().measure == Measure::Percent
     }
 
     /// Parses `text` as this segment's format template.
@@ -137,46 +302,13 @@ impl Kind {
 
     /// The placeholders this segment's format template can use. `segment` fills each one.
     pub fn placeholders(self) -> &'static [&'static str] {
-        match self {
-            Kind::Model | Kind::Directory => &["name"],
-            Kind::Branch => &["branch"],
-            Kind::Context => &[
-                "percent",
-                "bar",
-                "graph",
-                "eta",
-                "tokens",
-                "size",
-                "compact_at",
-                "compact_percent",
-                "full_percent",
-            ],
-            Kind::FiveHour | Kind::SevenDay => &[
-                "percent",
-                "bar",
-                "graph",
-                "resets_in",
-                "projected",
-                "eta",
-                "target",
-                "delta",
-            ],
-            Kind::Cost => &["usd", "rate", "graph"],
-        }
+        self.spec().placeholders
     }
 
     /// When the line is too wide, lower priorities are dropped first, unless the config's
     /// `drop_order` says otherwise.
     pub fn default_priority(self) -> u8 {
-        match self {
-            Kind::Context => 100,
-            Kind::Model => 90,
-            Kind::Directory => 80,
-            Kind::Branch => 70,
-            Kind::FiveHour => 60,
-            Kind::SevenDay => 50,
-            Kind::Cost => 40,
-        }
+        self.spec().priority
     }
 }
 
@@ -233,11 +365,11 @@ fn row(env: &Env, items: &[Item]) -> Vec<Segment> {
 
 fn segment(kind: Kind, env: &Env) -> Option<Segment> {
     let (session, config) = (env.session, env.config);
-    let (colors, format) = (&config.colors, &config.format);
+    let (colors, template) = (&config.colors, config.format.template(kind));
     let (text, usage) = match kind {
         Kind::Model => {
             let name = session.model.as_ref()?.display_name.as_deref()?;
-            let text = format.model.render(|key| match key {
+            let text = template.render(|key| match key {
                 "name" => Some(name.to_string()),
                 _ => None,
             });
@@ -250,7 +382,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 session.project_dir(),
                 env.home,
             )?;
-            let text = format.directory.render(|key| match key {
+            let text = template.render(|key| match key {
                 "name" => Some(name.clone()),
                 _ => None,
             });
@@ -258,7 +390,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
         }
         Kind::Branch => {
             let branch = env.branch?;
-            let text = format.branch.render(|key| match key {
+            let text = template.render(|key| match key {
                 "branch" => Some(branch.to_string()),
                 _ => None,
             });
@@ -298,7 +430,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                     setting,
                 )
             };
-            let text = format.context.render(|key| match key {
+            let text = template.render(|key| match key {
                 "percent" => shown.map(percent),
                 "bar" => shown.and_then(|shown| graph::bar(shown, mark, &config.bar)),
                 "graph" => graph(env, |s| past(s).percent(scale), Scale::Percent),
@@ -317,7 +449,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             });
             (
                 text?,
-                Some(usage_style(nearness, colors, config.thresholds.context)),
+                Some(usage_style(nearness, colors, config.thresholds.get(kind)?)),
             )
         }
         Kind::FiveHour => {
@@ -326,7 +458,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 limit,
                 predict::FIVE_HOURS,
                 |s| s.five_hour,
-                &format.five_hour,
+                template,
                 kind,
                 env,
             )?
@@ -337,7 +469,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 limit,
                 predict::SEVEN_DAYS,
                 |s| s.seven_day,
-                &format.seven_day,
+                template,
                 kind,
                 env,
             )?
@@ -348,7 +480,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             if !config.show_from.shows(kind, usd) {
                 return None;
             }
-            let text = format.cost.render(|key| match key {
+            let text = template.render(|key| match key {
                 "usd" => Some(format!("${usd:.2}")),
                 "rate" => cost
                     .total_duration_ms
@@ -578,16 +710,7 @@ mod tests {
     /// The default config, with `kind` drawn from `template` instead.
     fn with_template(kind: Kind, template: &str) -> Config {
         let mut format = Config::default().format;
-        let field = match kind {
-            Kind::Model => &mut format.model,
-            Kind::Directory => &mut format.directory,
-            Kind::Branch => &mut format.branch,
-            Kind::Context => &mut format.context,
-            Kind::FiveHour => &mut format.five_hour,
-            Kind::SevenDay => &mut format.seven_day,
-            Kind::Cost => &mut format.cost,
-        };
-        *field = kind.parse_template(template).unwrap();
+        format.set(kind, kind.parse_template(template).unwrap());
         Config {
             segments: Some(vec![Item::Segment(kind)]),
             format,
@@ -599,6 +722,37 @@ mod tests {
         draw(input, &with_template(kind, template))
             .pop()
             .map(|s| s.text())
+    }
+
+    #[test]
+    fn each_spec_is_whole_and_at_its_kind_s_place() {
+        for (i, spec) in SPECS.iter().enumerate() {
+            assert_eq!(spec.kind as usize, i, "{}", spec.name);
+            assert_eq!(Kind::ALL[i], spec.kind);
+            assert_eq!(Kind::from_name(spec.name), Some(spec.kind));
+            assert!(
+                spec.kind.parse_template(spec.template).is_ok(),
+                "{}",
+                spec.name
+            );
+            assert!(
+                spec.style.parse::<crate::style::Style>().is_ok(),
+                "{}",
+                spec.name
+            );
+            for name in spec.history {
+                assert!(spec.placeholders.contains(name), "{}: {name}", spec.name);
+            }
+        }
+        assert!(
+            SPECS
+                .iter()
+                .all(|spec| Item::from_name(spec.name) == Some(Item::Segment(spec.kind)))
+        );
+        assert_eq!(
+            Item::DEFAULT.len(),
+            SPECS.iter().filter(|spec| spec.shown).count()
+        );
     }
 
     #[test]
@@ -629,10 +783,11 @@ mod tests {
                     .map(Item::Segment)
                     .to_vec(),
             ),
-            colors: Colors {
-                model: style("bold #ff8700"),
-                usage_low: style("bright_green"),
-                ..Colors::default()
+            colors: {
+                let mut colors = Colors::default();
+                colors.usage_low = style("bright_green");
+                colors.set(Kind::Model, style("bold #ff8700"));
+                colors
             },
             ..Config::default()
         };
@@ -1120,11 +1275,11 @@ mod tests {
     #[test]
     fn colors_each_percentage_by_its_own_thresholds() {
         let config = Config {
-            thresholds: crate::config::Thresholds {
-                context: [60, 85],
-                five_hour: [0, 100],
-                seven_day: [30, 30],
-            },
+            thresholds: crate::config::parse(
+                "thresholds = { context = [60, 85], five_hour = [0, 100], seven_day = [30, 30] }",
+            )
+            .unwrap()
+            .thresholds,
             segments: Some(
                 [Kind::Context, Kind::FiveHour, Kind::SevenDay]
                     .map(Item::Segment)

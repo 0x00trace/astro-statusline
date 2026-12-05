@@ -653,7 +653,8 @@ impl SegmentTable for Colors {
             }
             "usage_low" => self.usage_low = checked(value, plain)?,
             "usage_medium" => self.usage_medium = checked(value, plain)?,
-            _ => self.usage_high = checked(value, plain)?,
+            "usage_high" => self.usage_high = checked(value, plain)?,
+            _ => unreachable!("{key} isn't one of Colors::keys"),
         }
         Ok(())
     }
@@ -801,8 +802,15 @@ impl SegmentTable for Format {
         Ok(())
     }
 
-    fn read_other<'de, D: Deserializer<'de>>(&mut self, _: &str, value: D) -> Result<(), D::Error> {
-        self.separator = Separators::deserialize(value)?;
+    fn read_other<'de, D: Deserializer<'de>>(
+        &mut self,
+        key: &str,
+        value: D,
+    ) -> Result<(), D::Error> {
+        match key {
+            "separator" => self.separator = Separators::deserialize(value)?,
+            _ => unreachable!("{key} isn't one of Format::keys"),
+        }
         Ok(())
     }
 }

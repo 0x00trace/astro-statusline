@@ -269,6 +269,11 @@ impl Kind {
         let mut all = [SPECS[0].kind; SPECS.len()];
         let mut i = 0;
         while i < SPECS.len() {
+            // `Kind::spec` and the config's tables find a segment's entry at its `Kind`'s place.
+            assert!(
+                SPECS[i].kind as usize == i,
+                "SPECS lists each segment at its Kind's place"
+            );
             all[i] = SPECS[i].kind;
             i += 1;
         }

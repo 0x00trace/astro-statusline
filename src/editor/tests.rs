@@ -510,7 +510,7 @@ fn keeps_a_hex_value_confirmed_unchanged() {
 }
 
 #[test]
-fn reads_a_quoted_padding_as_matching_claude_code() {
+fn warns_of_a_quoted_padding_that_the_status_line_can_t_read() {
     let mut f = Fixture::new(Some("padding = \"10\"\n"));
     let settings = f.dir.path().join("claude/settings.json");
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
@@ -521,8 +521,9 @@ fn reads_a_quoted_padding_as_matching_claude_code() {
     .unwrap();
     f.app.refresh_claude();
     f.open(Section::ClaudeCode);
+    // The config file doesn't read a padding in quotes, so the status line's padding is 0.
     let screen = f.screen(100, 30);
-    assert!(!screen.contains("Claude Code's padding is"), "{screen}");
+    assert!(screen.contains("Claude Code's padding is 10"), "{screen}");
 }
 
 #[test]

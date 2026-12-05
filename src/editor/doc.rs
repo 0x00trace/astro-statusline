@@ -145,10 +145,10 @@ impl Field {
             }
             Field::CompactWindow => {
                 // A number of tokens is written as a number, so "400k" and 0x61A80 read 400000.
-                let window = match toml_integer(text) {
-                    Some(tokens) => config::parse_compact_window(&tokens.to_string()),
-                    None => config::parse_compact_window(text),
-                };
+                // A mistake names the number as it's written, so 0xF reads "0xF", not "15".
+                let window = toml_integer(text)
+                    .and_then(|tokens| config::parse_compact_window(&tokens.to_string()).ok())
+                    .map_or_else(|| config::parse_compact_window(text), Ok);
                 return Ok(match window? {
                     // At most 1000000000, so it fits.
                     CompactWindow::Tokens(tokens) => Value::from(tokens as i64),
@@ -310,6 +310,13 @@ impl Doc {
             set: true,
             error,
         }
+    }
+
+    /// The field's whole number as the config file reads it, so `0xA` is 10, or `None` when the
+    /// file leaves it out or sets something else, such as a number in quotes.
+    pub fn integer(&self, field: Field) -> Option<i64> {
+        let (table, key) = field.path();
+        lookup(&self.0, table, key).and_then(Item::as_integer)
     }
 
     /// The field's value as the file writes it, a string in quotes, or `None` when the file leaves
@@ -518,7 +525,7 @@ fn toml_integer(text: &str) -> Option<i64> {
 }
 
 /// A whole number of zero or more, as typed or as TOML writes it.
-pub fn unsigned(text: &str) -> Option<u64> {
+fn unsigned(text: &str) -> Option<u64> {
     (text.trim().parse().ok())
         .or_else(|| toml_integer(text).and_then(|number| u64::try_from(number).ok()))
 }
@@ -733,6 +740,10 @@ mod tests {
         let quoted = Doc::parse("[context]\ncompact_window = \"0x61A80\"\n").unwrap();
         assert!(config::parse(&quoted.text()).is_err());
         assert!(quoted.get(Field::CompactWindow).error.is_some());
+        // A mistake names the number as the file writes it.
+        let small = Doc::parse("[context]\ncompact_window = 0xF\n").unwrap();
+        let error = small.get(Field::CompactWindow).error.unwrap();
+        assert!(error.contains("0xF") && !error.contains("15"), "{error}");
         // Checked by value, so a hex number out of range is still a mistake.
         let wide = Doc::parse("thresholds.context = [0x50, 0x32]\n[bar]\nwidth = 0x65\n").unwrap();
         assert!(wide.get(Field::BarWidth).error.unwrap().contains("101"));

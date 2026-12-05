@@ -27,6 +27,7 @@ use crate::units;
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Model,
+    Session,
     Directory,
     Repo,
     Branch,
@@ -85,7 +86,7 @@ const RATE_LIMIT: &[&str] = &[
 ];
 
 /// Every segment, in the default display order, each at its `Kind`'s place.
-pub const SPECS: [Spec; 10] = [
+pub const SPECS: [Spec; 11] = [
     Spec {
         kind: Kind::Model,
         name: "model",
@@ -97,6 +98,28 @@ pub const SPECS: [Spec; 10] = [
         template: "{name}",
         measure: Measure::Text,
         shown: true,
+    },
+    Spec {
+        kind: Kind::Session,
+        name: "session",
+        label: "Session",
+        placeholders: &[
+            "name",
+            "effort",
+            "fast",
+            "thinking",
+            "output_style",
+            "agent",
+            "version",
+        ],
+        history: &[],
+        // Between the repository and the 7-day limit: the effort and fast mode say more than the
+        // repository, which the directory usually names already.
+        priority: 47,
+        style: "yellow",
+        template: "{effort}[ {fast}]",
+        measure: Measure::Text,
+        shown: false,
     },
     Spec {
         kind: Kind::Directory,
@@ -420,6 +443,27 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 _ => None,
             });
             (text?, None)
+        }
+        Kind::Session => {
+            let name = |named: &Option<crate::session::Named>| named.as_ref()?.name.clone();
+            // A setting that's on draws a word, and one that's off is missing, so brackets hide it.
+            let on = |on: Option<bool>, word: &str| on.filter(|&on| on).map(|_| word.to_string());
+            let text = template.render(|key| match key {
+                "name" => session.session_name.clone(),
+                "effort" => session.effort.as_ref()?.level.clone(),
+                "fast" => on(session.fast_mode, "fast"),
+                "thinking" => on(session.thinking.as_ref()?.enabled, "thinking"),
+                "output_style" => name(&session.output_style),
+                "agent" => name(&session.agent),
+                "version" => session.version.clone(),
+                _ => None,
+            })?;
+            // No one value stands for the session, so the segment shows once it draws something
+            // more than the spaces a template pads it with.
+            if text.iter().all(|(text, _)| text.trim().is_empty()) {
+                return None;
+            }
+            (text, None)
         }
         Kind::Directory => {
             let name = directory(
@@ -779,6 +823,13 @@ mod tests {
 
     const FULL: &str = r#"{
         "model": {"id": "claude-opus-5-5", "display_name": "Opus"},
+        "session_name": "my-session",
+        "effort": {"level": "high"},
+        "fast_mode": true,
+        "thinking": {"enabled": true},
+        "output_style": {"name": "default"},
+        "agent": {"name": "security-reviewer"},
+        "version": "2.1.90",
         "workspace": {
             "current_dir": "/home/me/proj",
             "project_dir": "/home/me/proj",
@@ -1367,6 +1418,38 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_session_details() {
+        let text = |template, input| text_with(Kind::Session, template, input);
+        for (placeholder, value) in [
+            ("{name}", "my-session"),
+            ("{effort}", "high"),
+            ("{fast}", "fast"),
+            ("{thinking}", "thinking"),
+            ("{output_style}", "default"),
+            ("{agent}", "security-reviewer"),
+            ("{version}", "2.1.90"),
+        ] {
+            assert_eq!(
+                text(placeholder, FULL).as_deref(),
+                Some(value),
+                "{placeholder}"
+            );
+        }
+        let session = crate::config::parse("segments = [\"session\"]").unwrap();
+        let shown: Vec<String> = draw(FULL, &session).iter().map(|s| s.text()).collect();
+        assert_eq!(shown, ["high fast"]);
+        // Fast mode and thinking that are off draw nothing, so their brackets go.
+        let off =
+            r#"{"effort": {"level": "low"}, "fast_mode": false, "thinking": {"enabled": false}}"#;
+        assert_eq!(
+            text("{effort}[ {fast}][ {thinking}]", off).as_deref(),
+            Some("low")
+        );
+        assert_eq!(text("{fast}", off), None);
+        assert_eq!(text("{thinking}", off), None);
+    }
+
+    #[test]
     fn leaves_out_segments_without_data() {
         assert!(texts("{}").is_empty());
         assert_eq!(texts(r#"{"cwd": "/"}"#), Vec::<String>::new());
@@ -1378,6 +1461,35 @@ mod tests {
         }"#;
         assert_eq!(texts(early), ["7d 3%"]);
         let extras = crate::config::parse("segments = [\"repo\", \"worktree\", \"pr\"]").unwrap();
+        // Each session detail on its own, so a missing one hides the segment.
+        let mut session = crate::config::parse("segments = [\"session\"]").unwrap();
+        for input in [
+            "{}",
+            r#"{"session_name": null, "effort": null, "fast_mode": null, "thinking": null,
+                "output_style": null, "agent": null, "version": null}"#,
+            r#"{"session_name": "", "effort": {}, "fast_mode": false, "thinking": {"enabled": false},
+                "output_style": {"name": ""}, "agent": {}, "version": ""}"#,
+        ] {
+            for placeholder in Kind::Session.placeholders() {
+                session.format.set(
+                    Kind::Session,
+                    Kind::Session
+                        .parse_template(&format!("{{{placeholder}}}"))
+                        .unwrap(),
+                );
+                assert!(draw(input, &session).is_empty(), "{placeholder} in {input}");
+            }
+            // A template of brackets alone draws nothing, or only the spaces that pad it, and the
+            // segment is left out.
+            for template in [
+                "[{name}][{effort}][{fast}][{version}]",
+                " [{effort}][ {fast}] ",
+            ] {
+                let template = Kind::Session.parse_template(template).unwrap();
+                session.format.set(Kind::Session, template);
+                assert!(draw(input, &session).is_empty(), "{input}");
+            }
+        }
         for input in [
             "{}",
             r#"{"pr": null}"#,

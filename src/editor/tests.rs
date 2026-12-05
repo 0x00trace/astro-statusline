@@ -313,9 +313,9 @@ fn lists_the_5_hour_limit_as_not_shown_and_adds_it_back() {
         "{screen}"
     );
     assert!(!screen.contains("5h 35%"), "{screen}");
-    // The row, its six segments, the Not shown header, the repository, the worktree, the pull
-    // request, then the 5-hour limit.
-    f.press(&[KeyCode::Down; 11]);
+    // The row, its six segments, the Not shown header, the session, the repository, the worktree,
+    // the pull request, then the 5-hour limit.
+    f.press(&[KeyCode::Down; 12]);
     assert_eq!(
         layout_items(&f.app.doc.rows())[f.app.cursor],
         LayoutItem::Hidden(Kind::FiveHour)
@@ -378,6 +378,29 @@ fn inserts_the_cost_s_lines_and_api_time() {
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Cost)).text,
         "{usd} {added} {removed} {api_time}"
+    );
+    assert!(config::parse(&f.app.doc.text()).is_ok());
+}
+
+#[test]
+fn lists_the_session_and_inserts_its_placeholders() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Layout);
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("    Session"), "{screen}");
+    // {name}, {effort}, {fast}, {thinking}, {output_style}, {agent}, {version}.
+    f.open(Section::Segment(Kind::Session))
+        .press(&[KeyCode::Enter]);
+    for downs in [0, 3, 4, 5, 6] {
+        f.typing(" ")
+            .press(&[KeyCode::Tab])
+            .press(&vec![KeyCode::Down; downs])
+            .press(&[KeyCode::Enter]);
+    }
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Session)).text,
+        "{effort}[ {fast}] {name} {thinking} {output_style} {agent} {version}"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }
@@ -883,9 +906,9 @@ fn reorders_what_drops_first() {
     f.open(Section::DropOrder);
     let screen = f.screen(100, 30);
     assert!(screen.contains("1. Cost  drops first"), "{screen}");
-    assert!(screen.contains("10. Context  drops last"), "{screen}");
-    // Directory is eighth; move it to the top.
-    f.press(&[KeyCode::Down; 7]).typing("KKKKKKK");
+    assert!(screen.contains("11. Context  drops last"), "{screen}");
+    // Directory is ninth; move it to the top.
+    f.press(&[KeyCode::Down; 8]).typing("KKKKKKKK");
     assert_eq!(f.app.cursor, 0);
     assert_eq!(
         f.app.doc.text(),

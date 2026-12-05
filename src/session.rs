@@ -34,6 +34,46 @@ pub struct Session {
     /// found.
     #[serde(default, deserialize_with = "lenient")]
     pub pr: Option<PullRequest>,
+    /// The name set with `--name` or `/rename`, or else the AI-generated title. Absent with
+    /// neither.
+    #[serde(default, deserialize_with = "lenient")]
+    pub session_name: Option<String>,
+    /// Absent when the model doesn't support effort.
+    #[serde(default, deserialize_with = "lenient")]
+    pub effort: Option<Effort>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub fast_mode: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub thinking: Option<Thinking>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub output_style: Option<Named>,
+    /// The agent, with `--agent` or agent settings. Absent otherwise.
+    #[serde(default, deserialize_with = "lenient")]
+    pub agent: Option<Named>,
+    /// The Claude Code version, such as `2.1.90`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Effort {
+    /// `low`, `medium`, `high`, `xhigh`, or `max`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub level: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Thinking {
+    /// Whether extended thinking is on.
+    #[serde(default, deserialize_with = "lenient")]
+    pub enabled: Option<bool>,
+}
+
+/// An object Claude Code sends for its name alone, such as `output_style` and `agent`.
+#[derive(Debug, Default, Deserialize)]
+pub struct Named {
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -313,6 +353,35 @@ mod tests {
         .unwrap();
         assert!(odd.total_lines_added.is_none() && odd.total_lines_removed.is_none());
         assert!(odd.total_api_duration_ms.is_none());
+    }
+
+    #[test]
+    fn reads_the_session_details() {
+        let session = Session::parse(
+            br#"{"session_name": "my-session", "effort": {"level": "high"}, "fast_mode": true,
+                 "thinking": {"enabled": false}, "output_style": {"name": "default"},
+                 "agent": {"name": "security-reviewer"}, "version": "2.1.90"}"#,
+        );
+        assert_eq!(session.session_name.as_deref(), Some("my-session"));
+        assert_eq!(session.effort.unwrap().level.as_deref(), Some("high"));
+        assert_eq!(session.fast_mode, Some(true));
+        assert_eq!(session.thinking.unwrap().enabled, Some(false));
+        assert_eq!(
+            session.output_style.unwrap().name.as_deref(),
+            Some("default")
+        );
+        assert_eq!(
+            session.agent.unwrap().name.as_deref(),
+            Some("security-reviewer")
+        );
+        assert_eq!(session.version.as_deref(), Some("2.1.90"));
+        let odd = Session::parse(
+            br#"{"session_name": 3, "effort": "high", "fast_mode": "yes",
+                 "thinking": {"enabled": 1}, "agent": null, "version": 2.1}"#,
+        );
+        assert!(odd.session_name.is_none() && odd.effort.is_none() && odd.fast_mode.is_none());
+        assert!(odd.thinking.unwrap().enabled.is_none());
+        assert!(odd.agent.is_none() && odd.version.is_none());
     }
 
     #[test]

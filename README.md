@@ -18,9 +18,10 @@ can add bars, graphs, predictions, and more rows.
 
 The 5-hour limit has a segment too, `five_hour`. It isn't in the default layout while Claude Code
 doesn't send a 5-hour limit. To show it when it does, add `"five_hour"` to `segments` in the config
-file, or under Layout in `astro-statusline config`. Three more segments are left out of the default
+file, or under Layout in `astro-statusline config`. Four more segments are left out of the default
 layout, and added the same way: `repo`, the repository, such as `anthropics/claude-code`,
-`worktree`, the git worktree the session is in, and `pr`, the current branch's open pull request.
+`worktree`, the git worktree the session is in, `pr`, the current branch's open pull request, and
+`session`, the effort level, fast mode, and other details of the session.
 
 ## Install
 
@@ -91,15 +92,16 @@ Every key is optional. These are the defaults:
 ```toml
 # The segments to show, left to right. Leave one out to hide it. five_hour, the 5-hour limit,
 # is left out while Claude Code doesn't send one; add it to show it again. repo, the repository,
-# worktree, and pr, the open pull request, are left out too; add them to show them.
+# worktree, pr, the open pull request, and session, the effort and other session details, are
+# left out too; add them to show them.
 segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 # Or several rows, top to bottom, instead of segments:
 # lines = [["model", "directory", "branch"], ["context", "seven_day", "cost"]]
 # "fill" in a row pushes the segments after it to the right edge.
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
-# order: cost, repo, seven_day, pr, five_hour, worktree, branch, directory, model, and context
-# last.
+# order: cost, repo, session, seven_day, pr, five_hour, worktree, branch, directory, model, and
+# context last.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -111,6 +113,7 @@ links = false
 
 [colors]
 model = "cyan"
+session = "yellow"
 directory = "blue"
 repo = "bright_blue"
 branch = "magenta"
@@ -145,6 +148,7 @@ seven_day = [50, 80]
 # Or a list, one for each row, such as [" │ ", " · "]. Rows past its end take the last.
 separator = " │ "
 model = "{name}"
+session = "{effort}[ {fast}]"
 directory = "{name}"
 repo = "{owner}/{name}"
 branch = "{branch}"
@@ -251,6 +255,7 @@ they come and go:
 | Segment | Placeholders |
 |---|---|
 | `model` | `{name}` |
+| `session` | `{name}` `{effort}` `{fast}` `{thinking}` `{output_style}` `{agent}` `{version}` |
 | `directory` | `{name}`, as `[directory] mode` shows it |
 | `repo` | `{host}` `{owner}` `{name}` |
 | `branch` | `{branch}` |
@@ -296,6 +301,13 @@ they come and go:
   request, or GitLab merge request, which Claude Code sends only while it finds one open.
   `{review_state}` is `approved`, `pending`, `changes_requested`, or `draft`, and `{kind}` is `mr`
   for a merge request. Either can be missing, so put them in brackets.
+- `{name}`, `{effort}`, `{fast}`, `{thinking}`, `{output_style}`, `{agent}`, `{version}` on the
+  session: the session's name, set with `--name` or `/rename` or else the title Claude Code gives
+  it; the effort level, `low`, `medium`, `high`, `xhigh`, or `max`; `fast` while fast mode is on;
+  `thinking` while extended thinking is on; the output style; the agent, with `--agent` or agent
+  settings; and the Claude Code version. Each is missing while Claude Code doesn't send it, and
+  `{fast}` and `{thinking}` while the setting is off, so put them in brackets, as in
+  `{effort}[ {fast}]`. The segment shows once its template draws something.
 
 A segment still needs the data it's about: the context segment shows only with a context percentage,
 the cost segment only with a cost, and so on, whatever the template says. A value outside brackets
@@ -440,11 +452,10 @@ context `{eta}` in the config, nothing is written.
 ## Behavior
 
 - **Narrow terminals**: Claude Code passes the terminal width in `COLUMNS`. When a row doesn't fit,
-  segments drop in this order: cost, repository, 7-day, pull request, 5-hour, worktree, branch,
-  directory, model. Context goes last. The
-  order holds wherever the config puts them, and each row is fitted on its own. `drop_order` names
-  segments to drop first, in its order, ahead of the rest: `drop_order = ["branch"]` drops the branch
-  before the cost. A row gets the terminal width less 4 columns, which Claude Code keeps at its edges.
+  segments drop in this order: cost, repository, session, 7-day, pull request, 5-hour, worktree,
+  branch, directory, model. Context goes last. The order holds wherever the config puts them, and
+  each row is fitted on its own. `drop_order` names segments to drop first, in its order, ahead of
+  the rest: `drop_order = ["branch"]` drops the branch before the cost. A row gets the terminal width less 4 columns, which Claude Code keeps at its edges.
   If you set `padding` in Claude Code's `statusLine` settings, set the same `padding` here: Claude
   Code takes that many columns at each end, and the config can't read it from there.
 - **Color**: set `NO_COLOR` to any non-empty value to turn colors off, whatever the config says.

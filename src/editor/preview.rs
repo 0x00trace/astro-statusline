@@ -108,7 +108,21 @@ const NO_SUBSCRIPTION: &str = r#"{
     "prompt_cache": {"warm": false, "expires_at": 1799999700, "ttl": "5m", "hit_ratio": 0.62}
 }"#;
 
-pub const SCENARIOS: [Scenario; 7] = [
+// Behind a Claude apps gateway with a monthly spend limit, without a subscription's rate limits.
+const BEHIND_A_GATEWAY: &str = r#"{
+    "session_id": "preview",
+    "model": {"display_name": "Opus 5.5"},
+    "session_name": "quarterly-report", "effort": {"level": "high"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "default"}, "version": "2.1.337",
+    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
+    "context_window": {"used_percentage": 30, "total_input_tokens": 60000, "context_window_size": 200000},
+    "rate_limits": {
+        "spend_limit": {"used_percentage": 62.8, "resets_at": 1801440000, "used_usd": 314.12, "limit_usd": 500, "period": "monthly"}
+    },
+    "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000, "total_api_duration_ms": 1980000, "total_lines_added": 412, "total_lines_removed": 97},
+    "prompt_cache": {"warm": true, "expires_at": 1800000240, "ttl": "5m", "hit_ratio": 0.91}
+}"#;
+
+pub const SCENARIOS: [Scenario; 8] = [
     Scenario {
         name: "Mid-session",
         session: MID_SESSION,
@@ -143,6 +157,11 @@ pub const SCENARIOS: [Scenario; 7] = [
         name: "Outside git",
         session: OUTSIDE_GIT,
         branch: None,
+    },
+    Scenario {
+        name: "Behind a gateway",
+        session: BEHIND_A_GATEWAY,
+        branch: Some("main"),
     },
 ];
 
@@ -327,6 +346,26 @@ mod tests {
             line(5)
         );
         assert!(!line(6).contains("main"));
+    }
+
+    #[test]
+    fn draws_the_spend_limit_behind_a_gateway() {
+        let config = config::parse("segments = [\"spend_limit\"]").unwrap();
+        let line =
+            |index: usize| plain(&to_line(&lines(&config, &SCENARIOS[index], 200).join("\n")));
+        assert_eq!(SCENARIOS[7].name, "Behind a gateway");
+        assert_eq!(line(7), "spend 63%");
+        // The others have no gateway.
+        for (index, scenario) in SCENARIOS.iter().enumerate().take(7) {
+            assert_eq!(line(index), "", "{}", scenario.name);
+        }
+        // January is 31 days, and 14 days 8 hours of it are gone.
+        let dashboard = config::parse(
+            "segments = [\"spend_limit\"]\nformat.spend_limit = \"{percent} of {target} by {resets_in}[ {spent} of {limit}]\"",
+        )
+        .unwrap();
+        let text = plain(&to_line(&lines(&dashboard, &SCENARIOS[7], 200).join("\n")));
+        assert_eq!(text, "63% of 46% by 16d16h $314.12 of $500.00");
     }
 
     #[test]

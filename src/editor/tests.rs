@@ -1244,6 +1244,8 @@ fn draws_the_preview_for_each_session_and_width() {
     f.typing("]");
     assert!(f.screen(110, 30).contains("Fresh session"));
     f.typing("[[");
+    assert!(f.screen(110, 30).contains("Behind a gateway"));
+    f.typing("[");
     assert!(f.screen(110, 30).contains("Outside git"));
     for _ in 0..60 {
         f.typing("<");

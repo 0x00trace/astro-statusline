@@ -58,9 +58,10 @@ opens a full-screen editor for the [config file](#configure), with the status li
 Claude Code would show it, by the same code. The preview changes as you type, before anything is saved.
 
 - **Preview**: `[` and `]` switch between sample sessions: mid-session, a fresh session, near the
-  limits, without a subscription (no rate limits), a detached `HEAD`, in a worktree, and outside git. `<` and `>` set
-  the terminal width it stands in for, marked with `┊`, to see what drops on a narrow terminal. Glyphs
-  that terminals draw at different widths, such as Nerd Font icons, are flagged under it.
+  limits, without a subscription (no rate limits), a detached `HEAD`, in a worktree, outside git,
+  and behind a Claude apps gateway with a spend limit. `<` and `>` set the terminal width it stands
+  in for, marked with `┊`, to see what drops on a narrow terminal. Glyphs that terminals draw at
+  different widths, such as Nerd Font icons, are flagged under it.
 - **Presets**: configs to start from: Default (every key at its default, with comments), Plain ASCII
   (for fonts without box drawing), Powerline (needs a Nerd Font), and Dashboard (two rows with bars,
   graphs, and predictions). The preview shows the one you're on, and Enter replaces the config with

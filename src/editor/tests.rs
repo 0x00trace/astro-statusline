@@ -407,6 +407,22 @@ fn turns_links_on_and_off() {
     f.typing("r");
     assert_eq!(f.app.doc.text(), "");
 
+    // Text, even "true", is a mistake the row shows as written, as the config file reads it.
+    let mut f = Fixture::new(Some("links = \"true\"\n"));
+    f.open(Section::Links);
+    let error = f.app.doc.get(Field::Links).error.unwrap();
+    assert_eq!(
+        error,
+        "links \"true\" is text; write true or false without quotes"
+    );
+    assert!(!f.screen(110, 30).contains("Links         on"));
+    assert!(config::parse(&f.app.doc.text()).is_err());
+    let f = Fixture::new(Some("links = 1\n"));
+    assert_eq!(
+        f.app.doc.get(Field::Links).error.unwrap(),
+        "links 1 isn't true or false"
+    );
+
     // A value that isn't true or false shows as a mistake, and Enter turns links on.
     let mut f = Fixture::new(Some("links = \"yes\"\n"));
     f.open(Section::Links);

@@ -262,9 +262,10 @@ impl Doc {
             (Shape::TextOrInteger, item) if item.is_str() => field.value(&text).err(),
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
             (Shape::Boolean, item) if item.is_bool() => None,
-            (Shape::Boolean, _) => Some(format!(
-                "{text} isn't true or false; write it without quotes"
+            (Shape::Boolean, item) if item.is_str() => Some(format!(
+                "{key} {text:?} is text; write true or false without quotes"
             )),
+            (Shape::Boolean, _) => Some(format!("{key} {text} isn't true or false")),
         };
         Shown {
             text,

@@ -201,14 +201,16 @@ pub fn render_row(
     let join = |segments: &[Segment]| {
         let mut out = String::new();
         for (i, segment) in segments.iter().enumerate() {
-            // Opened and closed around whatever text is left, however much a cut took.
-            if let Some(url) = &segment.link {
+            // Opened and closed around whatever text is left, however much a cut took, and left out
+            // when a cut took it all, so a row with no room stays empty.
+            let link = segment.link.as_ref().filter(|_| !segment.pieces.is_empty());
+            if let Some(url) = link {
                 out.push_str(&url.open());
             }
             for piece in &segment.pieces {
                 out.push_str(&paint(&piece.text, &piece.style, color));
             }
-            if segment.link.is_some() {
+            if link.is_some() {
                 out.push_str(link::CLOSE);
             }
             match segments.get(i + 1) {

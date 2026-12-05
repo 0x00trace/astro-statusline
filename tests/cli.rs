@@ -230,6 +230,17 @@ fn keeps_a_hostile_url_inside_its_link() {
 }
 
 #[test]
+fn draws_no_link_around_a_segment_cut_to_nothing() {
+    // 4 columns, all Claude Code's edges, leave no room for any text.
+    let config = "links = true\nlines = [[\"pr\"], [\"directory\"]]";
+    let out = run_with_config(Some(config), LINKABLE, &[("COLUMNS", "4")]);
+    assert_eq!(out.stdout, "\n");
+    let config = format!("{config}\npadding = 3");
+    let out = run_with_config(Some(&config), LINKABLE, &[("COLUMNS", "10")]);
+    assert_eq!(out.stdout, "\n");
+}
+
+#[test]
 fn links_take_no_columns() {
     let segments = "segments = [\"model\", \"directory\", \"repo\", \"pr\", \"fill\", \"cost\"]";
     let mut dropped = false;

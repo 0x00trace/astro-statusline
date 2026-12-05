@@ -30,13 +30,18 @@ impl Url {
 /// `url` when it's an `http` or `https` URL, with anything that couldn't sit in an escape
 /// percent-encoded.
 pub fn web(url: &str) -> Option<Url> {
-    let lower = url.get(..8)?.to_ascii_lowercase();
-    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+    let host = ["https://", "http://"].into_iter().find_map(|scheme| {
+        let start = url.as_bytes().get(..scheme.len())?;
+        // The scheme is ASCII, so the rest starts on a character boundary.
+        start
+            .eq_ignore_ascii_case(scheme.as_bytes())
+            .then(|| &url[scheme.len()..])
+    })?;
+    // A host follows the scheme.
+    if host.is_empty() || host.starts_with('/') {
         return None;
     }
-    let url = encode(url, b"/#&:=?%@");
-    // Nothing but the scheme, such as "https://".
-    (url.len() > lower.find("//")? + 2).then_some(Url(url))
+    Some(Url(encode(url, b"/#&:=?%@")))
 }
 
 /// The web page of the repository `name` that `owner` holds on `host`, as GitHub and GitLab lay
@@ -99,6 +104,11 @@ mod tests {
             .as_deref(),
             Some("HTTP://gitlab.example.com/g/p/-/merge_requests/7?x=1&y=2#top")
         );
+        // A host name that isn't ASCII, right after the scheme.
+        assert_eq!(
+            text(web("http://é.example/pr/1")).as_deref(),
+            Some("http://%C3%A9.example/pr/1")
+        );
         // An escape, a bell, a space, and non-ASCII text can't end or bend the escape.
         assert_eq!(
             text(web("https://h/a\x1b]8;;evil\x07 é")).as_deref(),
@@ -116,6 +126,9 @@ mod tests {
             "ftp://h/x",
             "github.com/a/b",
             "é",
+            // No host after the scheme.
+            "http:///x",
+            "https:///",
         ] {
             assert_eq!(web(url), None, "{url:?}");
         }

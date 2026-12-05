@@ -53,6 +53,26 @@ pub struct Session {
     /// The Claude Code version, such as `2.1.90`.
     #[serde(default, deserialize_with = "lenient")]
     pub version: Option<String>,
+    /// The main conversation's prompt cache. Present after its first API response.
+    #[serde(default, deserialize_with = "lenient")]
+    pub prompt_cache: Option<PromptCache>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PromptCache {
+    /// Whether the cached prefix is still within its TTL.
+    #[serde(default, deserialize_with = "lenient")]
+    pub warm: Option<bool>,
+    /// When the prefix goes cold, in seconds since the Unix epoch. `null` when the last response
+    /// reported no cache tokens.
+    #[serde(default, deserialize_with = "lenient")]
+    pub expires_at: Option<f64>,
+    /// `5m` or `1h`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub ttl: Option<String>,
+    /// Cache reads as a share of all input tokens, 0 to 1. `null` while those counts are all zero.
+    #[serde(default, deserialize_with = "lenient")]
+    pub hit_ratio: Option<f64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -382,6 +402,31 @@ mod tests {
         assert!(odd.session_name.is_none() && odd.effort.is_none() && odd.fast_mode.is_none());
         assert!(odd.thinking.unwrap().enabled.is_none());
         assert!(odd.agent.is_none() && odd.version.is_none());
+    }
+
+    #[test]
+    fn reads_the_prompt_cache() {
+        let session = Session::parse(
+            br#"{"prompt_cache": {"warm": true, "expires_at": 1800000300, "ttl": "5m",
+                                  "hit_ratio": 0.91, "requests": 12}}"#,
+        );
+        let cache = session.prompt_cache.unwrap();
+        assert_eq!(cache.warm, Some(true));
+        assert_eq!(cache.expires_at, Some(1_800_000_300.0));
+        assert_eq!(cache.ttl.as_deref(), Some("5m"));
+        assert_eq!(cache.hit_ratio, Some(0.91));
+        let odd = Session::parse(
+            br#"{"prompt_cache": {"warm": "yes", "expires_at": null, "ttl": 5, "hit_ratio": null}}"#,
+        )
+        .prompt_cache
+        .unwrap();
+        assert!(odd.warm.is_none() && odd.expires_at.is_none());
+        assert!(odd.ttl.is_none() && odd.hit_ratio.is_none());
+        assert!(
+            Session::parse(br#"{"prompt_cache": null}"#)
+                .prompt_cache
+                .is_none()
+        );
     }
 
     #[test]

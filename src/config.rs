@@ -23,16 +23,16 @@ use crate::template::Template;
 /// out with its text from here.
 pub const DEFAULTS: &str = r##"# The segments to show, left to right. Leave one out to hide it. five_hour, the 5-hour limit,
 # is left out while Claude Code doesn't send one; add it to show it again. repo, the repository,
-# worktree, pr, the open pull request, and session, the effort and other session details, are
-# left out too; add them to show them.
+# worktree, pr, the open pull request, session, the effort and other session details, and cache,
+# the prompt cache, are left out too; add them to show them.
 segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 # Or several rows, top to bottom, instead of segments:
 # lines = [["model", "directory", "branch"], ["context", "seven_day", "cost"]]
 # "fill" in a row pushes the segments after it to the right edge.
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
-# order: cost, repo, session, seven_day, pr, five_hour, worktree, branch, directory, model, and
-# context last.
+# order: cost, cache, repo, session, seven_day, pr, five_hour, worktree, branch, directory, model,
+# and context last.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -55,6 +55,7 @@ context = "usage"
 five_hour = "usage"
 seven_day = "usage"
 cost = "dim"
+cache = "bright_green"
 separator = "dim"
 # Context and rate-limit percentages: low, medium, and high, as [thresholds] sets them.
 usage_low = "green"
@@ -89,6 +90,7 @@ context = "ctx {percent}"
 five_hour = "5h {percent}"
 seven_day = "7d {percent}"
 cost = "{usd}"
+cache = "cache {state}[ {expires_in}]"
 
 [directory]
 # How the directory segment's {name} shows the current directory: "name" for its last part,
@@ -1245,16 +1247,16 @@ mod tests {
         assert_eq!(
             default.drop_sequence(),
             [
-                Cost, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Branch, Directory, Model,
-                Context
+                Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Branch, Directory,
+                Model, Context
             ]
         );
         let config = parse("drop_order = [\"context\", \"branch\"]").unwrap();
         assert_eq!(
             config.drop_sequence(),
             [
-                Context, Branch, Cost, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Directory,
-                Model
+                Context, Branch, Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree,
+                Directory, Model
             ]
         );
         assert!(config.priority(Context) < config.priority(Branch));
@@ -1552,7 +1554,7 @@ mod tests {
                 "segments = [\"git\"]",
                 "expected one of `model`, `session`, `directory`",
             ),
-            ("segments = [\"git\"]", "`cost`, `fill`"),
+            ("segments = [\"git\"]", "`cost`, `cache`, `fill`"),
             ("drop_order = [\"fill\"]", "unknown variant `fill`"),
             ("max_width.git = 5", "unknown field `git`"),
             ("max_width.branch = 0", "max_width 0 isn't from 1 to 500"),

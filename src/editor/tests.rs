@@ -406,6 +406,29 @@ fn lists_the_session_and_inserts_its_placeholders() {
 }
 
 #[test]
+fn lists_the_prompt_cache_and_inserts_its_placeholders() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Layout);
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("    Prompt cache"), "{screen}");
+    // {state}, {expires_in}, {ttl}, {hit_ratio}.
+    f.open(Section::Segment(Kind::Cache))
+        .press(&[KeyCode::Enter]);
+    for downs in [2, 3] {
+        f.typing(" ")
+            .press(&[KeyCode::Tab])
+            .press(&vec![KeyCode::Down; downs])
+            .press(&[KeyCode::Enter]);
+    }
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Cache)).text,
+        "cache {state}[ {expires_in}] {ttl} {hit_ratio}"
+    );
+    assert!(config::parse(&f.app.doc.text()).is_ok());
+}
+
+#[test]
 fn lists_the_pull_request_and_inserts_its_placeholders() {
     let mut f = Fixture::new(None);
     f.open(Section::Layout);
@@ -906,9 +929,9 @@ fn reorders_what_drops_first() {
     f.open(Section::DropOrder);
     let screen = f.screen(100, 30);
     assert!(screen.contains("1. Cost  drops first"), "{screen}");
-    assert!(screen.contains("11. Context  drops last"), "{screen}");
-    // Directory is ninth; move it to the top.
-    f.press(&[KeyCode::Down; 8]).typing("KKKKKKKK");
+    assert!(screen.contains("12. Context  drops last"), "{screen}");
+    // Directory is tenth; move it to the top.
+    f.press(&[KeyCode::Down; 9]).typing("KKKKKKKKK");
     assert_eq!(f.app.cursor, 0);
     assert_eq!(
         f.app.doc.text(),

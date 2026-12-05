@@ -490,6 +490,41 @@ fn predicts_rate_limits_from_the_clock() {
     );
 }
 
+#[test]
+fn counts_down_the_prompt_cache_from_the_clock() {
+    let config = "segments = [\"model\", \"cache\"]\nformat.cache = \"cache {state}[ {expires_in}][ {hit_ratio}]\"";
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let draw = |expires_at: String| {
+        let input = format!(
+            r#"{{"model": {{"display_name": "Opus"}},
+                "prompt_cache": {{"warm": true, "expires_at": {expires_at}, "ttl": "1h",
+                                  "hit_ratio": 0.91}}}}"#
+        );
+        run_with_config(Some(config), input.as_bytes(), &[("NO_COLOR", "1")])
+    };
+    // 45 minutes and 30 seconds left, so it reads 45m even if the binary reads the clock a few
+    // seconds later.
+    let out = draw((now + 2730).to_string());
+    assert_eq!(out.stdout, "Opus │ cache warm 45m 91%\n");
+    assert_eq!(out.stderr, "");
+    // Once it has passed, the cache reads cold.
+    let out = draw((now - 10).to_string());
+    assert_eq!(out.stdout, "Opus │ cache cold 91%\n");
+    let out = draw("null".to_string());
+    assert_eq!(out.stdout, "Opus │ cache warm 91%\n");
+    // Without prompt_cache, the segment is left out.
+    let out = run_with_config(
+        Some(config),
+        br#"{"model": {"display_name": "Opus"}}"#,
+        &[("NO_COLOR", "1")],
+    );
+    assert_eq!(out.stdout, "Opus\n");
+    assert_eq!(out.stderr, "");
+}
+
 const GRAPH_CONFIG: &str = r#"
     segments = ["context"]
     format.context = "ctx {percent} {graph}"

@@ -458,8 +458,9 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 "version" => session.version.clone(),
                 _ => None,
             })?;
-            // No one value stands for the session, so the segment shows once it draws something.
-            if text.iter().all(|(text, _)| text.is_empty()) {
+            // No one value stands for the session, so the segment shows once it draws something
+            // more than the spaces a template pads it with.
+            if text.iter().all(|(text, _)| text.trim().is_empty()) {
                 return None;
             }
             (text, None)
@@ -1478,12 +1479,16 @@ mod tests {
                 );
                 assert!(draw(input, &session).is_empty(), "{placeholder} in {input}");
             }
-            // A template of brackets alone draws nothing, and the segment is left out.
-            let brackets = Kind::Session
-                .parse_template("[{name}][{effort}][{fast}][{version}]")
-                .unwrap();
-            session.format.set(Kind::Session, brackets);
-            assert!(draw(input, &session).is_empty(), "{input}");
+            // A template of brackets alone draws nothing, or only the spaces that pad it, and the
+            // segment is left out.
+            for template in [
+                "[{name}][{effort}][{fast}][{version}]",
+                " [{effort}][ {fast}] ",
+            ] {
+                let template = Kind::Session.parse_template(template).unwrap();
+                session.format.set(Kind::Session, template);
+                assert!(draw(input, &session).is_empty(), "{input}");
+            }
         }
         for input in [
             "{}",

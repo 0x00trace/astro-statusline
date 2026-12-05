@@ -762,23 +762,31 @@ mod tests {
             doc("# Mine.\ndrop_order = [\"branch\", \"git\", \"branch\"]  # first\n[colors]\n");
         assert_eq!(
             doc.drop_sequence(),
-            [Branch, Cost, SevenDay, FiveHour, Directory, Model, Context]
+            [
+                Branch, Cost, Repo, SevenDay, FiveHour, Worktree, Directory, Model, Context
+            ]
         );
         // Moving the cost first leaves the rest in the default order after it.
-        doc.set_drop_sequence(&[Cost, Branch, SevenDay, FiveHour, Directory, Model, Context]);
+        doc.set_drop_sequence(&[
+            Cost, Branch, Repo, SevenDay, FiveHour, Worktree, Directory, Model, Context,
+        ]);
         assert_eq!(
             doc.text(),
             "# Mine.\ndrop_order = [\"cost\", \"branch\"]  # first\n[colors]\n"
         );
-        doc.set_drop_sequence(&[Cost, SevenDay, FiveHour, Branch, Directory, Model, Context]);
+        doc.set_drop_sequence(&[
+            Cost, Repo, SevenDay, FiveHour, Worktree, Branch, Directory, Model, Context,
+        ]);
         assert_eq!(doc.text(), "[colors]\n");
         assert!(!doc.has_drop_order());
 
         let mut doc = Doc::parse("[colors]\n").unwrap();
-        doc.set_drop_sequence(&[Cost, SevenDay, FiveHour, Branch, Directory, Context, Model]);
+        doc.set_drop_sequence(&[
+            Cost, Repo, SevenDay, FiveHour, Worktree, Branch, Directory, Context, Model,
+        ]);
         assert_eq!(
             doc.text(),
-            "drop_order = [\"cost\", \"seven_day\", \"five_hour\", \"branch\", \"directory\", \"context\"]\n[colors]\n"
+            "drop_order = [\"cost\", \"repo\", \"seven_day\", \"five_hour\", \"worktree\", \"branch\", \"directory\", \"context\"]\n[colors]\n"
         );
         assert!(config::parse(&doc.text()).is_ok());
     }

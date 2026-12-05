@@ -26,7 +26,7 @@ pub struct Scenario {
 const MID_SESSION: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
-    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
+    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
     "rate_limits": {
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
@@ -38,7 +38,7 @@ const MID_SESSION: &str = r#"{
 const FRESH: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
-    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
+    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": null, "context_window_size": 200000},
     "cost": {"total_cost_usd": 0, "total_duration_ms": 4000}
 }"#;
@@ -46,7 +46,7 @@ const FRESH: &str = r#"{
 const NEAR_THE_LIMITS: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
-    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
+    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 91, "total_input_tokens": 364000, "context_window_size": 1000000},
     "rate_limits": {
         "five_hour": {"used_percentage": 96, "resets_at": 1800001800},
@@ -55,15 +55,46 @@ const NEAR_THE_LIMITS: &str = r#"{
     "cost": {"total_cost_usd": 14.2, "total_duration_ms": 14400000}
 }"#;
 
-const NO_SUBSCRIPTION: &str = r#"{
+// A worktree session that `claude -w my-feature` started.
+const IN_A_WORKTREE: &str = r#"{
+    "session_id": "preview",
+    "model": {"display_name": "Opus 5.5"},
+    "workspace": {
+        "current_dir": "/home/you/my-project/.claude/worktrees/my-feature",
+        "project_dir": "/home/you/my-project/.claude/worktrees/my-feature",
+        "git_worktree": "my-feature", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}
+    },
+    "worktree": {"name": "my-feature", "branch": "worktree-my-feature", "original_branch": "main"},
+    "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
+    "rate_limits": {
+        "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
+        "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
+    },
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000}
+}"#;
+
+// Mid-session, outside a repository.
+const OUTSIDE_GIT: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
+    "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
+    "rate_limits": {
+        "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
+        "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
+    },
+    "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000}
+}"#;
+
+const NO_SUBSCRIPTION: &str = r#"{
+    "session_id": "preview",
+    "model": {"display_name": "Opus 5.5"},
+    "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 30, "total_input_tokens": 60000, "context_window_size": 200000},
     "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000}
 }"#;
 
-pub const SCENARIOS: [Scenario; 6] = [
+pub const SCENARIOS: [Scenario; 7] = [
     Scenario {
         name: "Mid-session",
         session: MID_SESSION,
@@ -90,8 +121,13 @@ pub const SCENARIOS: [Scenario; 6] = [
         branch: Some("3f2a91c"),
     },
     Scenario {
+        name: "In a worktree",
+        session: IN_A_WORKTREE,
+        branch: Some("worktree-my-feature"),
+    },
+    Scenario {
         name: "Outside git",
-        session: MID_SESSION,
+        session: OUTSIDE_GIT,
         branch: None,
     },
 ];
@@ -263,7 +299,25 @@ mod tests {
         assert!(line(2).contains("⚠"), "{}", line(2));
         assert!(!line(3).contains("5h"), "{}", line(3));
         assert!(line(4).contains("3f2a91c"));
-        assert!(!line(5).contains("main"));
+        assert!(
+            line(5).contains("my-feature │ worktree-my-feature"),
+            "{}",
+            line(5)
+        );
+        assert!(!line(6).contains("main"));
+    }
+
+    #[test]
+    fn draws_the_repository_and_worktree_where_a_session_has_them() {
+        let config = config::parse("segments = [\"repo\", \"worktree\"]").unwrap();
+        let line = |index: usize| {
+            let lines = lines(&config, &SCENARIOS[index], 200);
+            plain(&to_line(&lines.join("\n")))
+        };
+        assert_eq!(line(0), "you/my-project");
+        assert_eq!(line(5), "you/my-project │ wt my-feature");
+        // Outside git there's no repository or worktree.
+        assert_eq!(line(6), "");
     }
 
     #[test]

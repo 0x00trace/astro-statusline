@@ -22,14 +22,15 @@ use crate::template::Template;
 /// Every key at its default, as the README documents them. The editor shows a key the file leaves
 /// out with its text from here.
 pub const DEFAULTS: &str = r##"# The segments to show, left to right. Leave one out to hide it. five_hour, the 5-hour limit,
-# is left out while Claude Code doesn't send one; add it to show it again.
+# is left out while Claude Code doesn't send one; add it to show it again. repo, the repository,
+# and worktree are left out too; add them to show them.
 segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 # Or several rows, top to bottom, instead of segments:
 # lines = [["model", "directory", "branch"], ["context", "seven_day", "cost"]]
 # "fill" in a row pushes the segments after it to the right edge.
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
-# order: cost, seven_day, five_hour, branch, directory, model, and context last.
+# order: cost, repo, seven_day, five_hour, worktree, branch, directory, model, and context last.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -38,7 +39,9 @@ padding = 0
 [colors]
 model = "cyan"
 directory = "blue"
+repo = "bright_blue"
 branch = "magenta"
+worktree = "bright_magenta"
 # usage takes the usage color below, by how much is used.
 context = "usage"
 five_hour = "usage"
@@ -69,7 +72,9 @@ seven_day = [50, 80]
 separator = " │ "
 model = "{name}"
 directory = "{name}"
+repo = "{owner}/{name}"
 branch = "{branch}"
+worktree = "wt {name}"
 context = "ctx {percent}"
 five_hour = "5h {percent}"
 seven_day = "7d {percent}"
@@ -1227,12 +1232,16 @@ mod tests {
         let default = Config::default();
         assert_eq!(
             default.drop_sequence(),
-            [Cost, SevenDay, FiveHour, Branch, Directory, Model, Context]
+            [
+                Cost, Repo, SevenDay, FiveHour, Worktree, Branch, Directory, Model, Context
+            ]
         );
         let config = parse("drop_order = [\"context\", \"branch\"]").unwrap();
         assert_eq!(
             config.drop_sequence(),
-            [Context, Branch, Cost, SevenDay, FiveHour, Directory, Model]
+            [
+                Context, Branch, Cost, Repo, SevenDay, FiveHour, Worktree, Directory, Model
+            ]
         );
         assert!(config.priority(Context) < config.priority(Branch));
         assert!(config.priority(Branch) < config.priority(Cost));

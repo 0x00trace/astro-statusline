@@ -6,7 +6,8 @@ use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::config::{Colors, Config, DirectoryMode};
+use crate::config::{Colors, Config, ContextScale, DirectoryMode};
+use crate::context;
 use crate::graph::{self, Scale};
 use crate::history::Sample;
 use crate::predict;
@@ -139,7 +140,17 @@ impl Kind {
         match self {
             Kind::Model | Kind::Directory => &["name"],
             Kind::Branch => &["branch"],
-            Kind::Context => &["percent", "bar", "graph", "eta", "tokens", "size"],
+            Kind::Context => &[
+                "percent",
+                "bar",
+                "graph",
+                "eta",
+                "tokens",
+                "size",
+                "compact_at",
+                "compact_percent",
+                "full_percent",
+            ],
             Kind::FiveHour | Kind::SevenDay => &[
                 "percent",
                 "bar",
@@ -255,25 +266,58 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
         }
         Kind::Context => {
             let window = session.context_window.as_ref()?;
+            // The segment is about Claude Code's percentage, so it waits for one, whatever scale it
+            // shows.
             let used = window.used_percentage?;
-            if !config.show_from.shows(kind, used) {
+            let (scale, setting) = (config.context.scale, config.context.compact_window);
+            let usage = context::Usage::new(
+                Some(used),
+                window.total_input_tokens,
+                window.context_window_size,
+                setting,
+            );
+            // A setting that needs a value Claude Code didn't send leaves out only the placeholders
+            // that need it.
+            let shown = usage.percent(scale);
+            // The color and show_from go by how near auto-compact is, on either scale, or by
+            // Claude Code's percentage when the setting can't count it.
+            let nearness = usage.compact.unwrap_or(used);
+            if !config.show_from.shows(kind, nearness) {
                 return None;
             }
+            // On the whole window, the bar marks where auto-compact starts.
+            let mark = match scale {
+                ContextScale::Full => usage.compact_mark(),
+                ContextScale::Compact => None,
+            };
+            let past = |sample: &Sample| {
+                context::Usage::new(
+                    sample.context,
+                    sample.context_tokens,
+                    sample.context_size,
+                    setting,
+                )
+            };
             let text = format.context.render(|key| match key {
-                "percent" => Some(percent(used)),
-                "bar" => graph::bar(used, None, &config.bar),
-                "graph" => graph(env, |s| s.context, Scale::Percent),
+                "percent" => shown.map(percent),
+                "bar" => shown.and_then(|shown| graph::bar(shown, mark, &config.bar)),
+                "graph" => graph(env, |s| past(s).percent(scale), Scale::Percent),
+                // When auto-compact starts, or the window fills without it.
                 "eta" => env.now.and_then(|now| {
-                    let samples: Vec<_> = env.history.iter().map(|s| (s.t, s.context)).collect();
+                    let samples: Vec<_> =
+                        env.history.iter().map(|s| (s.t, past(s).compact)).collect();
                     predict::fill_eta(&samples, now).map(seconds)
                 }),
                 "tokens" => window.total_input_tokens.map(units::tokens),
                 "size" => window.context_window_size.map(units::tokens),
+                "compact_at" => usage.window.map(units::tokens),
+                "compact_percent" => usage.compact.map(percent),
+                "full_percent" => usage.full.map(percent),
                 _ => None,
             });
             (
                 text?,
-                Some(usage_style(used, colors, config.thresholds.context)),
+                Some(usage_style(nearness, colors, config.thresholds.context)),
             )
         }
         Kind::FiveHour => {
@@ -430,7 +474,7 @@ fn rate_limit<'a>(
 }
 
 /// A graph of `value` across the session's history, skipping samples without it.
-fn graph(env: &Env, value: fn(&Sample) -> Option<f64>, scale: Scale) -> Option<String> {
+fn graph(env: &Env, value: impl Fn(&Sample) -> Option<f64>, scale: Scale) -> Option<String> {
     let values: Vec<f64> = env.history.iter().filter_map(value).collect();
     graph::sparkline(&values, scale, &env.config.graph)
 }
@@ -606,7 +650,12 @@ mod tests {
     fn fills_every_placeholder_a_segment_allows() {
         // Usage high enough that both limits are on pace to run out, and a session long enough
         // to have a cost rate.
-        let input = FULL.replace("23.5", "90").replace("45000", "3600000");
+        // A context window of 1M with a smaller auto-compact window, 400k, for {compact_at}.
+        let input = FULL
+            .replace("23.5", "90")
+            .replace("45000", "3600000")
+            .replace("16000", "32000")
+            .replace("200000", "1000000");
         let session = Session::parse(input.as_bytes());
         // Context lower ten minutes ago, so it has a fill rate.
         let earlier = Sample {
@@ -1118,5 +1167,226 @@ mod tests {
         assert_eq!(text("49.5"), ["ctx 50%"]);
         assert_eq!(text("-0.4"), ["ctx 0%"]);
         assert_eq!(text("1e300"), [format!("ctx {}%", u64::MAX)]);
+    }
+
+    /// 337k tokens: 84% of a 400k auto-compact window, as Claude Code counts it, and 34% of the
+    /// 1M context window.
+    const NEAR_COMPACT: &str = r#"{"context_window": {
+        "used_percentage": 84, "total_input_tokens": 337000, "context_window_size": 1000000
+    }}"#;
+
+    fn context_config(toml: &str) -> Config {
+        crate::config::parse(&format!("segments = [\"context\"]\nbar.width = 20\n{toml}")).unwrap()
+    }
+
+    fn context_text(toml: &str, input: &str) -> Option<String> {
+        draw(input, &context_config(toml)).pop().map(|s| s.text())
+    }
+
+    #[test]
+    fn counts_the_context_against_the_auto_compact_window() {
+        let template = "format.context = \"ctx {bar} {percent}[ {tokens}/{compact_at}]\"";
+        assert_eq!(
+            context_text(template, NEAR_COMPACT).as_deref(),
+            Some("ctx ████████████████░░░░ 84% 337k/400k")
+        );
+        // The same with the scale and window written out.
+        let written =
+            format!("{template}\ncontext.scale = \"compact\"\ncontext.compact_window = \"auto\"");
+        assert_eq!(
+            context_text(&written, NEAR_COMPACT).as_deref(),
+            Some("ctx ████████████████░░░░ 84% 337k/400k")
+        );
+    }
+
+    #[test]
+    fn counts_the_context_against_the_whole_window_and_marks_auto_compact() {
+        let config = "context.scale = \"full\"\n\
+                      format.context = \"ctx {bar} {percent} {tokens}/{size}[ compacts at {compact_at}]\"";
+        assert_eq!(
+            context_text(config, NEAR_COMPACT).as_deref(),
+            Some("ctx ██████░░┃░░░░░░░░░░░ 34% 337k/1M compacts at 400k")
+        );
+        // Without a smaller auto-compact window there's nothing to mark.
+        let whole = r#"{"context_window": {
+            "used_percentage": 34, "total_input_tokens": 337000, "context_window_size": 1000000
+        }}"#;
+        assert_eq!(
+            context_text(config, whole).as_deref(),
+            Some("ctx ██████░░░░░░░░░░░░░░ 34% 337k/1M")
+        );
+    }
+
+    #[test]
+    fn shows_the_context_on_both_scales_at_once() {
+        let config =
+            "format.context = \"ctx {compact_percent} of {compact_at} · {full_percent} of {size}\"";
+        assert_eq!(
+            context_text(config, NEAR_COMPACT).as_deref(),
+            Some("ctx 84% of 400k · 34% of 1M")
+        );
+        let full = format!("{config}\ncontext.scale = \"full\"");
+        assert_eq!(
+            context_text(&full, NEAR_COMPACT).as_deref(),
+            Some("ctx 84% of 400k · 34% of 1M")
+        );
+    }
+
+    #[test]
+    fn draws_the_readme_s_auto_compact_example() {
+        let readme = include_str!("../README.md");
+        let section = &readme[readme.find("### Context and auto-compact").unwrap()..];
+        let block = |fence: &str| {
+            let start = section.find(fence).unwrap() + fence.len();
+            &section[start..start + section[start..].find("```").unwrap()]
+        };
+        let config =
+            crate::config::parse(&format!("segments = [\"context\"]\n{}", block("```toml\n")))
+                .unwrap();
+        let shown = draw(NEAR_COMPACT, &config).pop().unwrap().text();
+        assert_eq!(format!("{shown}\n"), block("```text\n"));
+    }
+
+    #[test]
+    fn reads_an_update_before_the_first_response_as_no_context_value() {
+        // Before the first response, Claude Code sends 0 tokens and no percentage.
+        let startup = Sample {
+            t: NOW - 120,
+            context: None,
+            context_tokens: Some(0),
+            context_size: Some(1_000_000),
+            ..Sample::default()
+        };
+        let session = Session::parse(
+            br#"{"context_window": {
+                "used_percentage": 6, "total_input_tokens": 24000, "context_window_size": 1000000
+            }}"#,
+        );
+        let history = [startup, Sample::new(&session, NOW)];
+        let template = "format.context = \"{percent} {graph}[ compacts in {eta}]\"";
+        for (setting, expected) in [
+            ("context.compact_window = \"400k\"", "6% ▁"),
+            ("context.compact_window = \"off\"", "2% ▁"),
+            ("context.scale = \"full\"", "2% ▁"),
+        ] {
+            let config = context_config(&format!("{setting}\n{template}"));
+            let env = Env {
+                session: &session,
+                config: &config,
+                now: Some(NOW),
+                history: &history,
+                branch: None,
+                home: None,
+            };
+            assert_eq!(all(&env).remove(0).text(), expected, "{setting}");
+        }
+    }
+
+    #[test]
+    fn shows_the_context_without_values_its_template_does_not_need() {
+        let no_size =
+            r#"{"context_window": {"used_percentage": 34, "total_input_tokens": 337000}}"#;
+        let template = "format.context = \"ctx {compact_percent}[ {percent} {bar}]\"";
+        assert_eq!(
+            context_text(&format!("context.scale = \"full\"\n{template}"), no_size).as_deref(),
+            Some("ctx 34%")
+        );
+        // A value outside brackets still needs to be there.
+        assert_eq!(context_text("context.scale = \"full\"", no_size), None);
+        let no_tokens =
+            r#"{"context_window": {"used_percentage": 34, "context_window_size": 1000000}}"#;
+        for window in ["400k", "off"] {
+            let config = format!(
+                "context.compact_window = \"{window}\"\nformat.context = \"ctx[ {{percent}}][ {{bar}}]\""
+            );
+            let segment = draw(no_tokens, &context_config(&config)).pop();
+            assert_eq!(
+                segment.as_ref().map(|s| s.text()).as_deref(),
+                Some("ctx"),
+                "{window}"
+            );
+            // Claude Code's percentage still sets the color: 34% is low.
+            assert_eq!(segment.unwrap().style(), style("green"), "{window}");
+        }
+    }
+
+    #[test]
+    fn colors_and_shows_the_context_by_how_near_auto_compact_is() {
+        let config = context_config("context.scale = \"full\"\nshow_from.context = 80");
+        let segment = draw(NEAR_COMPACT, &config).pop().unwrap();
+        // 34% of the whole window, but 84% of the way to auto-compact.
+        assert_eq!(segment.text(), "ctx 34%");
+        assert_eq!(segment.style(), style("red"));
+        let earlier = NEAR_COMPACT.replace("84", "79").replace("337000", "316000");
+        assert_eq!(draw(&earlier, &config).pop(), None);
+    }
+
+    #[test]
+    fn counts_against_the_window_the_config_sets() {
+        let template = "format.context = \"{percent}[ of {compact_at}] {bar}\"";
+        let set = format!("{template}\ncontext.compact_window = \"600k\"");
+        assert_eq!(
+            context_text(&set, NEAR_COMPACT).as_deref(),
+            Some("56% of 600k ███████████░░░░░░░░░")
+        );
+        let full = format!("{set}\ncontext.scale = \"full\"");
+        assert_eq!(
+            context_text(&full, NEAR_COMPACT).as_deref(),
+            Some("34% of 600k ██████░░░░░░┃░░░░░░░")
+        );
+        // Off counts everything against the whole window, with no auto-compact to show.
+        let off = format!("{template}\ncontext.compact_window = \"off\"");
+        assert_eq!(
+            context_text(&off, NEAR_COMPACT).as_deref(),
+            Some("34% ██████░░░░░░░░░░░░░░")
+        );
+        // Older Claude Code, or auto-compact off: the percentage is of the whole window.
+        assert_eq!(
+            context_text(template, FULL).as_deref(),
+            Some("8% █░░░░░░░░░░░░░░░░░░░")
+        );
+    }
+
+    #[test]
+    fn graphs_the_context_on_its_scale_and_predicts_auto_compact() {
+        let config = context_config(
+            "context.scale = \"full\"\nformat.context = \"{percent} {graph}[ compacts in {eta}]\"",
+        );
+        let session = Session::parse(NEAR_COMPACT.as_bytes());
+        // 200k tokens ten minutes ago: 50% of the way to auto-compact, 20% of the whole window.
+        let earlier = Sample {
+            t: NOW - 600,
+            context: Some(50.0),
+            context_tokens: Some(200_000),
+            context_size: Some(1_000_000),
+            ..Sample::default()
+        };
+        let draw = |history: &[Sample]| {
+            all(&Env {
+                session: &session,
+                config: &config,
+                now: Some(NOW),
+                history,
+                branch: None,
+                home: None,
+            })
+            .remove(0)
+            .text()
+        };
+        // From 50% to 84% of 400k in ten minutes leaves 16% for under five more minutes.
+        assert_eq!(
+            draw(&[earlier, Sample::new(&session, NOW)]),
+            "34% ▂▃ compacts in 4m"
+        );
+        // A sample from before the history kept tokens has no place on the whole window's graph.
+        let old = Sample {
+            context_tokens: None,
+            context_size: None,
+            ..earlier
+        };
+        assert_eq!(
+            draw(&[old, Sample::new(&session, NOW)]),
+            "34% ▃ compacts in 4m"
+        );
     }
 }

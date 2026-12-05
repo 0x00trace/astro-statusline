@@ -8,9 +8,11 @@ Opus 5.5 │ astro-statusline │ main │ ctx 63% │ 7d 85% │ $1.23
 
 From left to right: the model, the current directory, the git branch, how full the context window is,
 how much of the 7-day rate limit you've used, and the session's estimated cost. Percentages are green
-below 50%, yellow below 80%, and red from 80% up, unless the config moves those points. A segment is
-left out until Claude Code sends its data. For example, rate limits appear only for claude.ai
-subscribers, after the first response.
+below 50%, yellow below 80%, and red from 80% up, unless the config moves those points. The context
+counts toward auto-compact, as Claude Code's `/context` does, unless
+[`[context]`](#context-and-auto-compact) says to count the whole window. A segment is left out until
+Claude Code sends its data. For example, rate limits appear only for claude.ai subscribers, after the
+first response.
 A [config file](#configure) changes which segments show and in what order, their colors and text, and
 can add bars, graphs, predictions, and more rows.
 
@@ -145,6 +147,15 @@ cost = "{usd}"
 # path from the directory Claude Code started in, or "last 2" for its last 2 parts.
 mode = "name"
 
+[context]
+# What the context segment's {percent}, {bar}, and {graph} count against: "compact" for the
+# auto-compact window, as Claude Code counts it, or "full" for the whole context window, with
+# [bar] marker where auto-compact starts.
+scale = "compact"
+# The auto-compact window: "auto" works it out from what Claude Code sends, a number of tokens
+# such as 400000 or "400k" sets it, and "off" counts the whole window, as with auto-compact off.
+compact_window = "auto"
+
 [bar]
 width = 10
 full = "█"
@@ -228,16 +239,20 @@ they come and go:
 | `model` | `{name}` |
 | `directory` | `{name}`, as `[directory] mode` shows it |
 | `branch` | `{branch}` |
-| `context` | `{percent}` `{bar}` `{graph}` `{eta}` `{tokens}` `{size}` |
+| `context` | `{percent}` `{bar}` `{graph}` `{eta}` `{tokens}` `{size}` `{compact_at}` `{compact_percent}` `{full_percent}` |
 | `five_hour`, `seven_day` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` |
 | `cost` | `{usd}` `{rate}` `{graph}` |
 
 - `{bar}`: the percentage as a bar of `[bar] width` cells. A cell fills for each whole step. On a rate
   limit, `[bar] marker` marks where `{target}` falls: ahead of the fill, you're under pace; inside it,
-  over.
+  over. On the context with `[context] scale = "full"`, it marks where auto-compact starts.
 - `{graph}`: the latest values, one cell each, up to `[graph] width`. Percentages use a fixed 0 to 100
   scale. The cost graph shows how much each update added, scaled to the largest one in view.
 - `{tokens}`, `{size}`: tokens in the context window, and the most it holds, such as `126k` and `200k`.
+- `{compact_at}`: the auto-compact window, such as `400k`. It shows only while that's smaller than
+  the context window.
+- `{compact_percent}`, `{full_percent}`: the context as a percentage of the auto-compact window and of
+  the whole context window, whatever `[context] scale` is.
 - `{resets_in}`: time until the rate-limit window resets, such as `2h13m`.
 - `{projected}`: the share of the limit you'll have used when it resets, at your average pace since the
   window started. It waits until 15% of the window has passed.
@@ -246,8 +261,8 @@ they come and go:
 - `{target}`: where usage would be by now at an even pace that reaches exactly 100% at the reset, the
   share of the window gone, such as `57%`.
 - `{delta}`: how far `{percent}` is over or under `{target}`, such as `+8%` or `-16%`.
-- `{eta}` on the context: when it reaches 100% at the rate it grew over the last 15 minutes of work.
-  It doesn't count down while you're idle, and auto-compact can come sooner.
+- `{eta}` on the context: when it reaches the auto-compact window, or fills the whole window without
+  one, at the rate it grew over the last 15 minutes of work. It doesn't count down while you're idle.
 - `{rate}`: the session's cost per hour so far, idle time included.
 
 A segment still needs the data it's about: the context segment shows only with a context percentage,
@@ -317,6 +332,50 @@ A row has at most one fill. When it's too wide, the fill counts as a separator, 
 never touch. Without `COLUMNS` the fill is drawn as a separator. Claude Code shows notifications on
 the status line's row and cuts its right end to make room for them, so a filled row loses its right
 side first while a notification shows.
+
+### Context and auto-compact
+
+Claude Code compacts the conversation once the context reaches the auto-compact window, which can be
+smaller than the context window, such as 400k of a 1M window. `/autocompact` sets it. While
+auto-compact is on, Claude Code counts the context percentage against that window, as `/context`
+does: with 337k tokens of a 1M window, the context segment shows 84%, how far along the way to
+auto-compact it is. `[context]` sets what the segment counts against:
+
+- `scale = "compact"`, the default, counts `{percent}`, `{bar}`, and `{graph}` against the
+  auto-compact window, so they reach 100% as it compacts.
+- `scale = "full"` counts them against the whole context window, and the bar draws `[bar] marker`
+  where auto-compact starts.
+
+On either scale, the usage color, `[thresholds]`, `[show_from]`, and `{eta}` go by how near
+auto-compact is, and `{compact_percent}` and `{full_percent}` show each percentage, so a segment can
+show both:
+
+```toml
+[context]
+scale = "full"
+
+[format]
+context = "ctx {bar} {full_percent} of {size}[ · {compact_percent} of {compact_at}]"
+```
+
+```text
+ctx ███░┃░░░░░ 34% of 1M · 84% of 400k
+```
+
+`compact_window` says what the auto-compact window is:
+
+- `"auto"`, the default, works it out from what Claude Code sends. Claude Code doesn't send the
+  window, but its percentage and the token count place it, and this takes the roundest number that
+  fits. The percentage is a whole number, so the window can be off while little is used: a 400k window
+  reads right from 5% used, and may read `300k` or `500k` before that. A window that isn't a round
+  number takes longer, such as `165k` for `167k` at 30%. At 100%, which Claude Code doesn't count
+  past, it can't tell, so the marker and `{compact_at}` leave out the last update before auto-compact.
+- A number of tokens, such as `400000` or `"400k"`, sets it. Set it for a window that isn't a round
+  number, or for Claude Code before 2.1.337, which counts the percentage against the whole window.
+- `"off"` counts everything against the whole window, as with auto-compact off.
+
+With auto-compact off, Claude Code counts the whole window, so both scales agree and there's no
+`{compact_at}` or marker.
 
 ### History
 

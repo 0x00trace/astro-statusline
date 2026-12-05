@@ -250,10 +250,12 @@ fn field_label(field: Field, rows: usize) -> String {
         Field::ShowFrom(_) => "Show from",
         Field::MaxWidth(_) => "Max width",
         Field::DirectoryMode => "Mode",
+        Field::ContextScale => "Scale",
+        Field::CompactWindow => "Auto-compact",
         Field::BarWidth | Field::GraphWidth => "Width",
         Field::BarFull => "Full cell",
         Field::BarEmpty => "Empty cell",
-        Field::BarMarker => "Pace marker",
+        Field::BarMarker => "Marker",
         Field::GraphChars => "Cells",
     }
     .to_string()
@@ -270,6 +272,12 @@ fn value_spans(field: Field, text: &str, usage: &crate::style::Style) -> Vec<Spa
         | Field::Thresholds(_)
         | Field::ShowFrom(_)
         | Field::MaxWidth(_) => {
+            vec![Span::raw(text.to_string())]
+        }
+        // A number of tokens, as the file writes it, or a word in quotes.
+        Field::CompactWindow
+            if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
+        {
             vec![Span::raw(text.to_string())]
         }
         Field::Style(_) => {
@@ -377,6 +385,21 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
                 dim(),
             ));
         }
+        if kind == Kind::Context {
+            lines.push(Line::styled(
+                " Scale: what {percent}, {bar}, and {graph} count against. compact: the \
+                 auto-compact window, as Claude Code counts it. full: the whole context window, \
+                 with the bar's marker where auto-compact starts. The color and Show from go by \
+                 how near auto-compact is, on either scale.",
+                dim(),
+            ));
+            lines.push(Line::styled(
+                " Auto-compact: the auto-compact window. auto: worked out from what Claude Code \
+                 sends. off: none, so everything counts the whole window. Or a number of tokens, \
+                 such as 400000 or 400k.",
+                dim(),
+            ));
+        }
         let placeholders: Vec<String> = kind
             .placeholders()
             .iter()
@@ -425,7 +448,8 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
     }
     if section == Section::Bar {
         lines.push(Line::styled(
-            " {bar} in a template draws this. The pace marker shows on rate limits.",
+            " {bar} in a template draws this. The marker shows the pace on rate limits, and where \
+             auto-compact starts on the context's full scale.",
             dim(),
         ));
     }
@@ -445,7 +469,11 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
     {
         let names = kind.placeholders();
         let height = (names.len() as u16 + 2).min(area.bottom().saturating_sub(row));
-        let popup = Rect::new(area.x + LABEL_WIDTH as u16 + 3, row, 16, height);
+        let x = area.x + LABEL_WIDTH as u16 + 3;
+        // Wide enough for the longest " {name}" inside the border, and for the title.
+        let longest = names.iter().map(|name| name.len() as u16 + 3).max();
+        let width = (longest.unwrap_or(0).max(14) + 2).min(area.right().saturating_sub(x));
+        let popup = Rect::new(x, row, width, height);
         let items: Vec<Line> = names
             .iter()
             .enumerate()

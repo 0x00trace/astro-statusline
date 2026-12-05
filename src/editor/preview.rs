@@ -20,11 +20,14 @@ pub struct Scenario {
     branch: Option<&'static str>,
 }
 
+// Mid-session and near the limits have a 1M context window that auto-compacts at 400k, which
+// Claude Code's percentage counts against. Without a subscription, the window is 200k, with no
+// smaller auto-compact window.
 const MID_SESSION: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
-    "context_window": {"used_percentage": 42, "total_input_tokens": 84000, "context_window_size": 200000},
+    "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
     "rate_limits": {
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
@@ -44,7 +47,7 @@ const NEAR_THE_LIMITS: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
-    "context_window": {"used_percentage": 91, "total_input_tokens": 182000, "context_window_size": 200000},
+    "context_window": {"used_percentage": 91, "total_input_tokens": 364000, "context_window_size": 1000000},
     "rate_limits": {
         "five_hour": {"used_percentage": 96, "resets_at": 1800001800},
         "seven_day": {"used_percentage": 83, "resets_at": 1800172800}
@@ -128,6 +131,11 @@ fn history(session: &Session) -> Vec<Sample> {
             Sample {
                 t: NOW - 150 * (SAMPLES - 1 - i),
                 context: scale(now.context),
+                // Truncated, as tokens are whole.
+                context_tokens: now
+                    .context_tokens
+                    .map(|tokens| (tokens as f64 * share) as u64),
+                context_size: now.context_size,
                 five_hour: scale(now.five_hour),
                 seven_day: scale(now.seven_day),
                 cost: now.cost.map(|cost| cost * spent),

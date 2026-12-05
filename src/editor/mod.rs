@@ -127,6 +127,9 @@ impl Section {
                 if kind == Kind::Directory {
                     fields.push(Field::DirectoryMode);
                 }
+                if kind == Kind::Context {
+                    fields.extend([Field::ContextScale, Field::CompactWindow]);
+                }
                 fields.push(Field::MaxWidth(kind));
                 fields
             }

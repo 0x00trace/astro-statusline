@@ -1,4 +1,5 @@
 mod config;
+mod context;
 mod dirs;
 mod editor;
 mod git;

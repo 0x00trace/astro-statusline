@@ -195,6 +195,13 @@ pub fn to_line(text: &str) -> Line<'static> {
             rest = &escape[end + 1..];
             continue;
         }
+        // An OSC 8 link's escapes, which draw nothing. The preview shows the text alone.
+        if let Some(escape) = rest.strip_prefix("\x1b]")
+            && let Some(end) = escape.find('\x07')
+        {
+            rest = &escape[end + 1..];
+            continue;
+        }
         // Past the first character, so a lone escape character can't stop the loop.
         let first = rest.chars().next().map_or(0, char::len_utf8);
         let end = rest[first..].find('\x1b').map_or(rest.len(), |i| i + first);
@@ -336,6 +343,23 @@ mod tests {
         // 31 columns of text, and Claude Code keeps 4 for its edges.
         assert_eq!(line(35), "Opus 5.5 │ my-project │ ctx 42%");
         assert_eq!(line(34), "Opus 5.5 │ ctx 42%");
+    }
+
+    #[test]
+    fn draws_a_link_as_its_text() {
+        let line = to_line("\x1b]8;;https://a.b/c\x07\x1b[36mOpus\x1b[0m\x1b]8;;\x07 x");
+        assert_eq!(plain(&line), "Opus x");
+        assert_eq!(
+            line.spans[0].style,
+            TuiStyle::default().fg(Color::Indexed(6))
+        );
+        // With links on, the preview reads as it does without them.
+        let linked = config::parse("links = true\nsegments = [\"directory\", \"repo\"]").unwrap();
+        let unlinked = config::parse("segments = [\"directory\", \"repo\"]").unwrap();
+        let line = |config| plain(&to_line(&lines(config, &SCENARIOS[0], 200).join("\n")));
+        assert_eq!(line(&linked), "my-project │ you/my-project");
+        assert_eq!(line(&linked), line(&unlinked));
+        assert!(lines(&linked, &SCENARIOS[0], 200)[0].contains("\x1b]8;;"));
     }
 
     #[test]

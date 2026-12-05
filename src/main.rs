@@ -5,6 +5,7 @@ mod editor;
 mod git;
 mod graph;
 mod history;
+mod link;
 mod predict;
 mod render;
 mod segments;

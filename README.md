@@ -104,6 +104,10 @@ drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
 padding = 0
+# Make the pr, repo, and directory segments links, which open the pull request, the repository's
+# page, and the directory on Ctrl+click (Cmd+click on macOS), in terminals with OSC 8 links. tmux
+# and SSH can strip them.
+links = false
 
 [colors]
 model = "cyan"
@@ -401,6 +405,26 @@ ctx ███░┃░░░░░ 34% of 1M · 84% of 400k
 With auto-compact off, Claude Code counts the whole window, so both scales agree and there's no
 `{compact_at}` or marker.
 
+### Links
+
+`links = true` makes three segments OSC 8 links, which open on Ctrl+click (Cmd+click on macOS):
+
+| Segment | Opens |
+|---|---|
+| `pr` | the pull request, at the URL Claude Code sends |
+| `repo` | the repository's page, `https://{host}/{owner}/{name}`, as GitHub and GitLab lay it out |
+| `directory` | the current directory, as a `file://` URL |
+
+A link covers its whole segment, takes no columns, and closes where the segment ends, even when
+`[max_width]` or a narrow terminal cuts it short. A segment without what its link needs, such as a
+repository without an owner, shows as plain text.
+
+Links are off by default, since not every terminal opens them. iTerm2, Kitty, and WezTerm do, and tmux
+and SSH can strip them, depending on their configuration. If a link's text shows but doesn't open,
+Claude Code may not have detected that your terminal supports links: start it with
+`FORCE_HYPERLINK=1 claude`. `NO_COLOR` leaves links on. The `file://` link names no host, so over
+SSH it opens the path on the machine the terminal runs on.
+
 ### History
 
 Graphs and the context `{eta}` need to know how values changed, and Claude Code sends only the current
@@ -412,13 +436,15 @@ context `{eta}` in the config, nothing is written.
 ## Behavior
 
 - **Narrow terminals**: Claude Code passes the terminal width in `COLUMNS`. When a row doesn't fit,
-  segments drop in this order: cost, 7-day, 5-hour, branch, directory, model. Context goes last. The
+  segments drop in this order: cost, repository, 7-day, pull request, 5-hour, worktree, branch,
+  directory, model. Context goes last. The
   order holds wherever the config puts them, and each row is fitted on its own. `drop_order` names
   segments to drop first, in its order, ahead of the rest: `drop_order = ["branch"]` drops the branch
   before the cost. A row gets the terminal width less 4 columns, which Claude Code keeps at its edges.
   If you set `padding` in Claude Code's `statusLine` settings, set the same `padding` here: Claude
   Code takes that many columns at each end, and the config can't read it from there.
 - **Color**: set `NO_COLOR` to any non-empty value to turn colors off, whatever the config says.
+  It leaves [links](#links) on.
 - **Git**: the branch comes from the repository's `HEAD` file, so no `git` process runs. Linked
   worktrees and submodules work. Repositories that use the reftable ref format show no branch.
 - **Bad input**: missing, null, or mistyped fields leave out their segment. The program always exits 0

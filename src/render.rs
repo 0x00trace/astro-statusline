@@ -6,6 +6,7 @@
 
 use unicode_width::UnicodeWidthStr;
 
+use crate::link::{self, Url};
 use crate::style::{Color, Style};
 
 const RESET: &str = "\x1b[0m";
@@ -36,6 +37,8 @@ pub struct Segment {
     pub max_width: Option<u16>,
     /// The segment's background, which powerline separators take their colors from.
     pub background: Option<Color>,
+    /// Where the segment links to, as an OSC 8 link around its text. The escapes take no columns.
+    pub link: Option<Url>,
 }
 
 /// How separators are drawn.
@@ -69,6 +72,7 @@ impl Segment {
             priority,
             max_width: None,
             background: None,
+            link: None,
         }
     }
 
@@ -80,6 +84,11 @@ impl Segment {
     /// The segment with `background` as the background powerline separators see.
     pub fn on(self, background: Option<Color>) -> Self {
         Segment { background, ..self }
+    }
+
+    /// The segment as a link to `link`.
+    pub fn linked(self, link: Option<Url>) -> Self {
+        Segment { link, ..self }
     }
 
     /// The segment's text, without its styles.
@@ -192,8 +201,15 @@ pub fn render_row(
     let join = |segments: &[Segment]| {
         let mut out = String::new();
         for (i, segment) in segments.iter().enumerate() {
+            // Opened and closed around whatever text is left, however much a cut took.
+            if let Some(url) = &segment.link {
+                out.push_str(&url.open());
+            }
             for piece in &segment.pieces {
                 out.push_str(&paint(&piece.text, &piece.style, color));
+            }
+            if segment.link.is_some() {
+                out.push_str(link::CLOSE);
             }
             match segments.get(i + 1) {
                 Some(next) => out.push_str(&between(Some(segment), Some(next))),
@@ -382,6 +398,32 @@ mod tests {
         );
         assert_eq!(render(segments.clone(), Some(17), false), "aaaa │ cccc");
         assert_eq!(render(segments, Some(10), false), "aaaa");
+    }
+
+    #[test]
+    fn wraps_a_linked_segment_without_counting_the_link() {
+        let url = crate::link::web("https://a.b/c");
+        let linked = vec![seg("aaaa", 2).linked(url.clone()), seg("bbbb", 1)];
+        assert_eq!(
+            render(linked.clone(), Some(11), false),
+            "\x1b]8;;https://a.b/c\x07aaaa\x1b]8;;\x07 │ bbbb"
+        );
+        // 10 columns drop bbbb, as they would without the link.
+        assert_eq!(
+            render(linked, Some(10), false),
+            "\x1b]8;;https://a.b/c\x07aaaa\x1b]8;;\x07"
+        );
+        // A cut segment closes its link after the ellipsis.
+        let cut = vec![seg("abcdef", 1).linked(url.clone()).capped(Some(4))];
+        assert_eq!(
+            render(cut, None, true),
+            "\x1b]8;;https://a.b/c\x07\x1b[36mabc…\x1b[0m\x1b]8;;\x07"
+        );
+        let lone = vec![seg("abcdef", 1).linked(url)];
+        assert_eq!(
+            render(lone, Some(3), false),
+            "\x1b]8;;https://a.b/c\x07ab…\x1b]8;;\x07"
+        );
     }
 
     #[test]

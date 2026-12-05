@@ -36,6 +36,10 @@ drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
 padding = 0
+# Make the pr, repo, and directory segments links, which open the pull request, the repository's
+# page, and the directory on Ctrl+click (Cmd+click on macOS), in terminals with OSC 8 links. tmux
+# and SSH can strip them.
+links = false
 
 [colors]
 model = "cyan"
@@ -122,6 +126,8 @@ pub struct Config {
     /// end of the line. The command can't see it, so the config repeats it.
     #[serde(deserialize_with = "padding")]
     pub padding: u16,
+    /// Whether segments with somewhere to link to are OSC 8 links.
+    pub links: bool,
     pub colors: Colors,
     pub thresholds: Thresholds,
     pub show_from: ShowFrom,

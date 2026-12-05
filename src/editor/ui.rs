@@ -162,6 +162,7 @@ fn section_title(section: Section) -> &'static str {
         Section::UsageColors => "Usage colors",
         Section::Bar => "Bar",
         Section::Graph => "Graph",
+        Section::Links => "Links",
         Section::ClaudeCode => "Claude Code",
     }
 }
@@ -249,6 +250,7 @@ fn field_label(field: Field, rows: usize) -> String {
         Field::BarEmpty => "Empty cell",
         Field::BarMarker => "Marker",
         Field::GraphChars => "Cells",
+        Field::Links => "Links",
     }
     .to_string()
 }
@@ -266,6 +268,11 @@ fn value_spans(field: Field, text: &str, usage: &crate::style::Style) -> Vec<Spa
         | Field::MaxWidth(_) => {
             vec![Span::raw(text.to_string())]
         }
+        Field::Links => vec![Span::raw(match text {
+            "true" => "on".to_string(),
+            "false" => "off".to_string(),
+            other => other.to_string(),
+        })],
         // A number of tokens, as the file writes it, or a word in quotes.
         Field::CompactWindow
             if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit() || b == b'_') =>
@@ -448,6 +455,14 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
     if section == Section::Graph {
         lines.push(Line::styled(
             " {graph} in a template draws this: the latest values, lowest cell first.",
+            dim(),
+        ));
+    }
+    if section == Section::Links {
+        lines.push(Line::styled(
+            " The pull request, repository, and directory segments open the pull request, the \
+             repository's page, and the directory on Ctrl+click (Cmd+click on macOS), in terminals \
+             with OSC 8 links. tmux and SSH can strip them. The preview shows the text alone.",
             dim(),
         ));
     }
@@ -685,6 +700,9 @@ fn draw_footer(frame: &mut Frame, app: &App, area: Rect) {
         }
         (Mode::Normal, Focus::Detail, Section::ClaudeCode) => {
             "↑↓ choose  enter set up or edit  r reset  ← back  s save  q quit"
+        }
+        (Mode::Normal, Focus::Detail, Section::Links) => {
+            "enter turn on or off  r reset to default  ← back  s save  q quit"
         }
         (Mode::Normal, Focus::Detail, _) => {
             "↑↓ choose  enter edit  r reset to default  ← back  s save  q quit"

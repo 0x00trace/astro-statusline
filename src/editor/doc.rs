@@ -40,6 +40,8 @@ pub enum Field {
     ContextScale,
     /// `[context] compact_window`.
     CompactWindow,
+    /// `links`, on or off.
+    Links,
 }
 
 /// The TOML type a field is written as.
@@ -52,6 +54,8 @@ enum Shape {
     List,
     /// Text, or a whole number.
     TextOrInteger,
+    /// `true` or `false`.
+    Boolean,
 }
 
 impl Field {
@@ -74,6 +78,7 @@ impl Field {
             Field::DirectoryMode => ("directory", "mode"),
             Field::ContextScale => ("context", "scale"),
             Field::CompactWindow => ("context", "compact_window"),
+            Field::Links => ("", "links"),
         }
     }
 
@@ -85,6 +90,7 @@ impl Field {
             Field::ShowFrom(_) => Shape::Number,
             Field::Thresholds(_) => Shape::List,
             Field::CompactWindow => Shape::TextOrInteger,
+            Field::Links => Shape::Boolean,
             _ => Shape::Text,
         }
     }
@@ -118,6 +124,13 @@ impl Field {
             Field::ContextScale => {
                 let scale = config::parse_context_scale(text)?;
                 return Ok(Value::from(scale.to_string()));
+            }
+            Field::Links => {
+                return match text.trim().to_ascii_lowercase().as_str() {
+                    "true" | "on" | "yes" => Ok(Value::from(true)),
+                    "false" | "off" | "no" => Ok(Value::from(false)),
+                    _ => Err(format!("links {text:?} isn't true or false")),
+                };
             }
             Field::CompactWindow => {
                 // A number of tokens is written as a number, so "400k" reads 400000.
@@ -248,6 +261,10 @@ impl Doc {
             }
             (Shape::TextOrInteger, item) if item.is_str() => field.value(&text).err(),
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
+            (Shape::Boolean, item) if item.is_bool() => None,
+            (Shape::Boolean, _) => Some(format!(
+                "{text} isn't true or false; write it without quotes"
+            )),
         };
         Shown {
             text,

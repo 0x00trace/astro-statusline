@@ -35,6 +35,12 @@ pub struct Sample {
     pub t: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<f64>,
+    /// Tokens in the context window, so a graph can count them against another window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    /// The most tokens the context window holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_size: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub five_hour: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,12 +53,12 @@ impl Sample {
     /// The session's current values, as of `t`.
     pub fn new(session: &Session, t: i64) -> Self {
         let rate_limits = session.rate_limits.as_ref();
+        let window = session.context_window.as_ref();
         Sample {
             t,
-            context: session
-                .context_window
-                .as_ref()
-                .and_then(|w| w.used_percentage),
+            context: window.and_then(|w| w.used_percentage),
+            context_tokens: window.and_then(|w| w.total_input_tokens),
+            context_size: window.and_then(|w| w.context_window_size),
             five_hour: rate_limits
                 .and_then(|r| r.five_hour.as_ref())
                 .and_then(|l| l.used_percentage),
@@ -66,8 +72,9 @@ impl Sample {
     /// Whether the values match exactly. Values round-trip through JSON unchanged, so an update
     /// that changed nothing compares equal and writes nothing.
     fn same_values(&self, other: &Sample) -> bool {
-        (self.context, self.five_hour, self.seven_day, self.cost)
-            == (other.context, other.five_hour, other.seven_day, other.cost)
+        let context = |s: &Sample| (s.context, s.context_tokens, s.context_size);
+        (context(self), self.five_hour, self.seven_day, self.cost)
+            == (context(other), other.five_hour, other.seven_day, other.cost)
     }
 }
 

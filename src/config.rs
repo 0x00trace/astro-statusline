@@ -79,6 +79,15 @@ cost = "{usd}"
 # path from the directory Claude Code started in, or "last 2" for its last 2 parts.
 mode = "name"
 
+[context]
+# What the context segment's {percent}, {bar}, and {graph} count against: "compact" for the
+# auto-compact window, as Claude Code counts it, or "full" for the whole context window, with
+# [bar] marker where auto-compact starts.
+scale = "compact"
+# The auto-compact window: "auto" works it out from what Claude Code sends, a number of tokens
+# such as 400000 or "400k" sets it, and "off" counts the whole window, as with auto-compact off.
+compact_window = "auto"
+
 [bar]
 width = 10
 full = "█"
@@ -109,8 +118,149 @@ pub struct Config {
     pub max_width: MaxWidth,
     pub format: Format,
     pub directory: Directory,
+    pub context: Context,
     pub bar: Bar,
     pub graph: Graph,
+}
+
+/// How the context segment counts how full the context window is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Context {
+    #[serde(deserialize_with = "context_scale")]
+    pub scale: ContextScale,
+    #[serde(deserialize_with = "compact_window")]
+    pub compact_window: CompactWindow,
+}
+
+/// What the context segment's `{percent}`, `{bar}`, and `{graph}` count against.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContextScale {
+    /// The auto-compact window, as Claude Code's `used_percentage` counts it.
+    #[default]
+    Compact,
+    /// The whole context window.
+    Full,
+}
+
+impl std::fmt::Display for ContextScale {
+    /// The scale as `[context] scale` writes it.
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(match self {
+            ContextScale::Compact => "compact",
+            ContextScale::Full => "full",
+        })
+    }
+}
+
+fn context_scale<'de, D: Deserializer<'de>>(deserializer: D) -> Result<ContextScale, D::Error> {
+    parse_context_scale(&String::deserialize(deserializer)?).map_err(de::Error::custom)
+}
+
+/// Reads `[context] scale`.
+pub fn parse_context_scale(text: &str) -> Result<ContextScale, String> {
+    match text.trim().to_ascii_lowercase().as_str() {
+        "compact" => Ok(ContextScale::Compact),
+        "full" => Ok(ContextScale::Full),
+        _ => Err(format!(
+            "context scale {text:?} isn't \"compact\" or \"full\""
+        )),
+    }
+}
+
+/// The auto-compact window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CompactWindow {
+    /// Worked out from what Claude Code sends.
+    #[default]
+    Auto,
+    /// None: everything counts against the whole window.
+    Off,
+    /// This many tokens.
+    Tokens(u64),
+}
+
+impl std::fmt::Display for CompactWindow {
+    /// The window as `[context] compact_window` writes it.
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            CompactWindow::Auto => f.write_str("auto"),
+            CompactWindow::Off => f.write_str("off"),
+            CompactWindow::Tokens(tokens) => write!(f, "{tokens}"),
+        }
+    }
+}
+
+/// The fewest and most tokens `[context] compact_window` takes.
+const COMPACT_WINDOW_RANGE: std::ops::RangeInclusive<u64> = 1_000..=1_000_000_000;
+
+fn compact_window<'de, D: Deserializer<'de>>(deserializer: D) -> Result<CompactWindow, D::Error> {
+    struct Visitor;
+
+    impl de::Visitor<'_> for Visitor {
+        type Value = CompactWindow;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("\"auto\", \"off\", or a number of tokens")
+        }
+
+        fn visit_str<E: de::Error>(self, text: &str) -> Result<CompactWindow, E> {
+            parse_compact_window(text).map_err(E::custom)
+        }
+
+        fn visit_i64<E: de::Error>(self, tokens: i64) -> Result<CompactWindow, E> {
+            parse_compact_window(&tokens.to_string()).map_err(E::custom)
+        }
+
+        fn visit_u64<E: de::Error>(self, tokens: u64) -> Result<CompactWindow, E> {
+            parse_compact_window(&tokens.to_string()).map_err(E::custom)
+        }
+    }
+
+    deserializer.deserialize_any(Visitor)
+}
+
+/// `number`, written in decimal with at most one point, times `unit`, when that's a whole number.
+/// Only digits, underscores, and a point read, so "inf", "1e5", and "-4" don't.
+fn decimal_times(number: &str, unit: u128) -> Option<u128> {
+    // Underscores group digits, as in TOML's 400_000.
+    let number = number.replace('_', "");
+    let (whole, fraction) = number.split_once('.').unwrap_or((&number, ""));
+    let digits = format!("{whole}{fraction}");
+    // At most 18 digits, so nothing below overflows.
+    if digits.is_empty() || digits.len() > 18 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let scaled = digits.parse::<u128>().ok()? * unit;
+    let divisor = 10u128.pow(fraction.len() as u32);
+    scaled.is_multiple_of(divisor).then_some(scaled / divisor)
+}
+
+/// Reads `[context] compact_window`: `auto`, `off`, or a number of tokens, which can end in `k`
+/// for thousands or `M` for millions, as in `400k` or `1.5M`.
+pub fn parse_compact_window(text: &str) -> Result<CompactWindow, String> {
+    let lower = text.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "auto" => return Ok(CompactWindow::Auto),
+        "off" => return Ok(CompactWindow::Off),
+        _ => {}
+    }
+    let (number, unit) = if let Some(number) = lower.strip_suffix('k') {
+        (number, 1_000)
+    } else if let Some(number) = lower.strip_suffix('m') {
+        (number, 1_000_000)
+    } else {
+        (lower.as_str(), 1)
+    };
+    let tokens = decimal_times(number.trim_end(), unit)
+        .and_then(|tokens| u64::try_from(tokens).ok())
+        .filter(|tokens| COMPACT_WINDOW_RANGE.contains(tokens));
+    tokens.map(CompactWindow::Tokens).ok_or_else(|| {
+        format!(
+            "compact_window {text:?} isn't \"auto\", \"off\", or a whole number of tokens from \
+             1000 to 1000000000, such as 400000 or \"400k\""
+        )
+    })
 }
 
 /// How the directory segment shows the current directory.
@@ -863,6 +1013,46 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_context_scale_and_compact_window() {
+        use CompactWindow::*;
+        assert_eq!(
+            Config::default().context,
+            Context {
+                scale: ContextScale::Compact,
+                compact_window: Auto,
+            }
+        );
+        let context = |text: &str| parse(text).unwrap().context;
+        assert_eq!(
+            context("context.scale = \" Full \"").scale,
+            ContextScale::Full
+        );
+        let cases = [
+            ("\"auto\"", Auto),
+            ("\" OFF \"", Off),
+            ("400000", Tokens(400_000)),
+            ("400_000", Tokens(400_000)),
+            ("\"400000\"", Tokens(400_000)),
+            ("\"400k\"", Tokens(400_000)),
+            ("\" 400 K \"", Tokens(400_000)),
+            ("\"1.5M\"", Tokens(1_500_000)),
+            ("\"1.1k\"", Tokens(1_100)),
+            ("1000", Tokens(1_000)),
+            ("\"1000M\"", Tokens(1_000_000_000)),
+        ];
+        for (text, expected) in cases {
+            let window = context(&format!("context.compact_window = {text}")).compact_window;
+            assert_eq!(window, expected, "{text}");
+        }
+        for scale in [ContextScale::Compact, ContextScale::Full] {
+            assert_eq!(parse_context_scale(&scale.to_string()), Ok(scale));
+        }
+        for window in [Auto, Off, Tokens(400_000)] {
+            assert_eq!(parse_compact_window(&window.to_string()), Ok(window));
+        }
+    }
+
+    #[test]
     fn reads_thresholds_per_segment() {
         let config = parse("thresholds.context = [60, 85]\nthresholds.seven_day = [0, 0]").unwrap();
         assert_eq!(config.thresholds.get(Kind::Context), Some([60, 85]));
@@ -1127,6 +1317,44 @@ mod tests {
             ("directory.mode = \"\"", "directory mode \"\" isn't"),
             ("directory.mode = 2", "invalid type"),
             ("directory.style = \"name\"", "unknown field `style`"),
+            (
+                "context.scale = \"whole\"",
+                "context scale \"whole\" isn't \"compact\" or \"full\"",
+            ),
+            ("context.scale = 1", "invalid type"),
+            ("context.window = 5", "unknown field `window`"),
+            (
+                "context.compact_window = \"soon\"",
+                "compact_window \"soon\" isn't \"auto\", \"off\", or a whole number of tokens",
+            ),
+            (
+                "context.compact_window = 999",
+                "compact_window \"999\" isn't",
+            ),
+            (
+                "context.compact_window = -400000",
+                "compact_window \"-400000\"",
+            ),
+            (
+                "context.compact_window = 1000000001",
+                "from 1000 to 1000000000",
+            ),
+            ("context.compact_window = \"1001M\"", "compact_window"),
+            (
+                "context.compact_window = 4.5e5",
+                "invalid type: floating point",
+            ),
+            ("context.compact_window = true", "invalid type"),
+            ("context.compact_window = \"1e5\"", "compact_window \"1e5\""),
+            ("context.compact_window = \"inf\"", "compact_window \"inf\""),
+            ("context.compact_window = \"1.0001k\"", "compact_window"),
+            ("context.compact_window = \"4..5k\"", "compact_window"),
+            ("context.compact_window = \"k\"", "compact_window"),
+            ("context.compact_window = \"\"", "compact_window \"\" isn't"),
+            (
+                "context.compact_window = \"99999999999999999999k\"",
+                "compact_window",
+            ),
         ];
         for (text, expected) in cases {
             let error = parse(text).unwrap_err();

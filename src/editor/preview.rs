@@ -128,6 +128,11 @@ fn history(session: &Session) -> Vec<Sample> {
             Sample {
                 t: NOW - 150 * (SAMPLES - 1 - i),
                 context: scale(now.context),
+                // Truncated, as tokens are whole.
+                context_tokens: now
+                    .context_tokens
+                    .map(|tokens| (tokens as f64 * share) as u64),
+                context_size: now.context_size,
                 five_hour: scale(now.five_hour),
                 seven_day: scale(now.seven_day),
                 cost: now.cost.map(|cost| cost * spent),

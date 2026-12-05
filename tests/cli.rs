@@ -414,6 +414,48 @@ fn predicts_the_context_filling_from_recent_history() {
 }
 
 #[test]
+fn counts_the_context_against_auto_compact_or_the_whole_window() {
+    let state = tempfile::tempdir().unwrap();
+    let env = [
+        ("NO_COLOR", "1"),
+        ("XDG_STATE_HOME", state.path().to_str().unwrap()),
+    ];
+    // Claude Code counts the percentage against the auto-compact window, 400k of a 1M window.
+    let update = |used: u32, tokens: u32| {
+        format!(
+            r#"{{"session_id": "abc", "context_window": {{"used_percentage": {used},
+                "total_input_tokens": {tokens}, "context_window_size": 1000000}}}}"#
+        )
+    };
+    let compact = r#"
+        segments = ["context"]
+        bar.width = 20
+        format.context = "ctx {bar} {percent}[ {tokens}/{compact_at}]"
+    "#;
+    let out = run_with_config(Some(compact), update(84, 337_000).as_bytes(), &env);
+    assert_eq!(out.stdout, "ctx ████████████████░░░░ 84% 337k/400k\n");
+    assert_eq!(out.stderr, "");
+    let full = r#"
+        segments = ["context"]
+        bar.width = 20
+
+        [context]
+        scale = "full"
+
+        [format]
+        context = "ctx {bar} {percent} {graph}[ · {compact_percent} of {compact_at}]"
+    "#;
+    // Over two runs of one session, the graph counts each against the whole window.
+    run_with_config(Some(full), update(50, 200_000).as_bytes(), &env);
+    let out = run_with_config(Some(full), update(84, 337_000).as_bytes(), &env);
+    assert_eq!(
+        out.stdout,
+        "ctx ██████░░┃░░░░░░░░░░░ 34% ▂▃ · 84% of 400k\n"
+    );
+    assert_eq!(out.stderr, "");
+}
+
+#[test]
 fn draws_one_line_per_row_and_fits_each() {
     let config = r#"lines = [["model"], ["context", "cost"]]"#;
     let full = br#"{

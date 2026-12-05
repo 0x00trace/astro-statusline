@@ -490,6 +490,15 @@ fn lists_the_pull_request_and_inserts_its_placeholders() {
 }
 
 #[test]
+fn shows_a_hex_bar_width_without_a_mistake() {
+    let mut f = Fixture::new(Some("[bar]\nwidth = 0xA\n"));
+    f.open(Section::Bar);
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("0xA"), "{screen}");
+    assert!(!screen.contains("isn't"), "{screen}");
+}
+
+#[test]
 fn shows_no_table_contents_for_a_links_table() {
     let mut f = Fixture::new(Some("[links]\nx = 1\n"));
     f.open(Section::Links);
@@ -944,6 +953,22 @@ fn edits_each_row_s_separator() {
     let mut f = Fixture::new(None);
     f.open(Section::Separator);
     assert!(f.screen(100, 30).contains("Text          \" │ \"  default"));
+}
+
+#[test]
+fn reads_a_hex_padding_as_matching_claude_code() {
+    let mut f = Fixture::new(Some("padding = 0xA\n"));
+    let settings = f.dir.path().join("claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(
+        &settings,
+        r#"{"statusLine": {"command": "x", "padding": 10}}"#,
+    )
+    .unwrap();
+    f.app.refresh_claude();
+    f.open(Section::ClaudeCode);
+    let screen = f.screen(100, 30);
+    assert!(!screen.contains("Claude Code's padding is"), "{screen}");
 }
 
 #[test]

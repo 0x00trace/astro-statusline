@@ -275,24 +275,24 @@ impl Doc {
             };
         }
         let text = text_of(item);
+        // Numbers are checked by their value, as the config file reads them, so 0xA and 1_0 read
+        // 10, while the text shows them as the file writes them.
+        let checked = by_value(item).unwrap_or_else(|| text.clone());
         let error = match (field.shape(), item) {
-            (Shape::Integer, item) if item.is_integer() => field.value(&text).err(),
+            (Shape::Integer, item) if item.is_integer() => field.value(&checked).err(),
             (Shape::Integer | Shape::Number, _) if item.is_str() => {
                 Some(format!("{text} isn't a number; write it without quotes"))
             }
             (Shape::Integer, _) => Some(format!("{text} isn't a whole number")),
             (Shape::Number, item) if item.is_integer() || item.is_float() => {
-                field.value(&text).err()
+                field.value(&checked).err()
             }
             (Shape::Number, _) => Some(format!("{text} isn't a number")),
-            (Shape::List, item) if item.is_array() => field.value(&text).err(),
+            (Shape::List, item) if item.is_array() => field.value(&checked).err(),
             (Shape::List, _) => Some(format!("{text} isn't a list; write it as [50, 80]")),
             (Shape::Text, item) if item.is_str() => field.value(&text).err(),
             (Shape::Text, _) => Some(format!("{text} isn't text; put it in quotes")),
-            // An integer is checked by its value, so 0x61A80 reads as the config file reads it.
-            (Shape::TextOrInteger, Item::Value(Value::Integer(number))) => {
-                field.value(&number.value().to_string()).err()
-            }
+            (Shape::TextOrInteger, item) if item.is_integer() => field.value(&checked).err(),
             (Shape::TextOrInteger, item) if item.is_str() => field.value(&text).err(),
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
             (Shape::Boolean, item) if item.is_bool() => None,
@@ -307,6 +307,13 @@ impl Doc {
             set: true,
             error,
         }
+    }
+
+    /// The field's whole number as the config file reads it, so `0xA` is 10, or `None` when the
+    /// file leaves it out or sets something else.
+    pub fn integer(&self, field: Field) -> Option<i64> {
+        let (table, key) = field.path();
+        lookup(&self.0, table, key).and_then(Item::as_integer)
     }
 
     /// The field's value as the file writes it, a string in quotes, or `None` when the file leaves
@@ -509,6 +516,23 @@ fn lookup<'d>(doc: &'d DocumentMut, table: &str, key: &str) -> Option<&'d Item> 
     }
 }
 
+/// A number, or a list of whole numbers, written as plain decimals, as a field's check reads them,
+/// so 0x61A80 and 400_000 read 400000. `None` for any other value.
+fn by_value(item: &Item) -> Option<String> {
+    match item.as_value()? {
+        Value::Integer(number) => Some(number.value().to_string()),
+        Value::Float(number) => Some(number.value().to_string()),
+        Value::Array(list) => {
+            let numbers: Option<Vec<String>> = list
+                .iter()
+                .map(|value| value.as_integer().map(|number| number.to_string()))
+                .collect();
+            numbers.map(|numbers| format!("[{}]", numbers.join(", ")))
+        }
+        _ => None,
+    }
+}
+
 /// A value as the editor shows it: a string's contents, or the TOML of anything else.
 fn text_of(item: &Item) -> String {
     match item.as_value() {
@@ -654,6 +678,36 @@ mod tests {
         assert!(error(Field::BarFull).contains("isn't one column wide"));
         assert!(error(Field::Template(Kind::Cost)).contains("unknown placeholder {percent}"));
         assert!(error(Field::GraphWidth).contains("isn't from 1 to 64"));
+    }
+
+    #[test]
+    fn reads_integers_as_the_config_file_does() {
+        // Hex, octal, binary and underscores, as TOML writes integers.
+        let doc = doc(
+            "padding = 1_0\nshow_from.seven_day = 0x50\nshow_from.cost = 1_0.5\n\
+             thresholds.context = [0x32, 80]\n[bar]\nwidth = 0xA\n[graph]\nwidth = 0o10\n\
+             [max_width]\nbranch = 0b1010\n",
+        );
+        assert!(config::parse(&doc.text()).is_ok());
+        for field in [
+            Field::Padding,
+            Field::ShowFrom(Kind::SevenDay),
+            Field::ShowFrom(Kind::Cost),
+            Field::Thresholds(Kind::Context),
+            Field::BarWidth,
+            Field::GraphWidth,
+            Field::MaxWidth(Kind::Branch),
+        ] {
+            let shown = doc.get(field);
+            assert_eq!(shown.error, None, "{field:?}");
+        }
+        // Shown as the file writes them.
+        assert_eq!(doc.get(Field::BarWidth).text, "0xA");
+        assert_eq!(doc.get(Field::Thresholds(Kind::Context)).text, "[0x32, 80]");
+        // Checked by value, so a hex number out of range is still a mistake.
+        let wide = Doc::parse("thresholds.context = [0x50, 0x32]\n[bar]\nwidth = 0x65\n").unwrap();
+        assert!(wide.get(Field::BarWidth).error.unwrap().contains("101"));
+        assert!(wide.get(Field::Thresholds(Kind::Context)).error.is_some());
     }
 
     #[test]

@@ -527,6 +527,94 @@ fn sets_how_the_directory_is_shown() {
 }
 
 #[test]
+fn sets_what_the_context_counts_against() {
+    let template = "[format]\ncontext = \"ctx {bar} {percent}[ of {compact_at}]\"\n";
+    let mut f = Fixture::new(Some(template));
+    f.open(Section::Segment(Kind::Context));
+    let screen = f.screen(110, 30);
+    assert!(
+        screen.contains("Scale         \"compact\"  default"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("Auto-compact  \"auto\"  default"),
+        "{screen}"
+    );
+    // The mid-session sample has 168k tokens: 42% of a 400k auto-compact window.
+    assert!(screen.contains("ctx ████░░░░░░ 42% of 400k"), "{screen}");
+    // Template, style, thresholds, show from, then the scale, with "compact" in it to start.
+    f.press(&[KeyCode::Down; 4])
+        .press(&[KeyCode::Enter])
+        .press(&[KeyCode::Backspace; 7])
+        .typing("whole");
+    assert!(
+        f.screen(110, 30)
+            .contains("context scale \"whole\" isn't \"compact\" or \"full\"")
+    );
+    f.press(&[KeyCode::Backspace; 5])
+        .typing(" Full")
+        .press(&[KeyCode::Enter]);
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("Scale         \"full\""), "{screen}");
+    // 17% of the whole 1M window, with the marker at 400k.
+    assert!(screen.contains("ctx █░░░┃░░░░░ 17% of 400k"), "{screen}");
+
+    // The auto-compact window, with "auto" in it to start.
+    f.press(&[KeyCode::Down, KeyCode::Enter])
+        .press(&[KeyCode::Backspace; 4])
+        .typing("soon");
+    assert!(
+        f.screen(110, 30)
+            .contains("compact_window \"soon\" isn't \"auto\", \"off\"")
+    );
+    f.press(&[KeyCode::Backspace; 4])
+        .typing("500k")
+        .press(&[KeyCode::Enter]);
+    assert!(
+        f.app
+            .doc
+            .text()
+            .ends_with("[context]\nscale = \"full\"\ncompact_window = 500000\n"),
+        "{}",
+        f.app.doc.text()
+    );
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("Auto-compact  500000"), "{screen}");
+    assert!(screen.contains("ctx █░░░░┃░░░░ 17% of 500k"), "{screen}");
+    // Off counts everything against the whole window, with no auto-compact to mark or show.
+    f.press(&[KeyCode::Enter, KeyCode::End])
+        .press(&[KeyCode::Backspace; 6])
+        .typing("off")
+        .press(&[KeyCode::Enter]);
+    assert!(f.app.doc.text().ends_with("compact_window = \"off\"\n"));
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("Auto-compact  \"off\""), "{screen}");
+    assert!(screen.contains("ctx █░░░░░░░░░ 17% │"), "{screen}");
+    let config = f.app.preview_config().unwrap();
+    assert_eq!(config.context.scale, crate::config::ContextScale::Full);
+    // Only the context has these.
+    let five_hour = Section::Segment(Kind::FiveHour).fields(1);
+    assert!(!five_hour.contains(&Field::ContextScale));
+    assert!(!five_hour.contains(&Field::CompactWindow));
+}
+
+#[test]
+fn shows_a_compact_window_that_is_not_a_number_as_a_mistake() {
+    let mut f = Fixture::new(Some("[context]\ncompact_window = 4.5\n"));
+    f.open(Section::Segment(Kind::Context));
+    let screen = f.screen(110, 30);
+    assert!(
+        screen.contains("4.5 isn't text or a whole number"),
+        "{screen}"
+    );
+    let mut f = Fixture::new(Some("[context]\ncompact_window = 400_000\n"));
+    f.open(Section::Segment(Kind::Context));
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("Auto-compact  400_000"), "{screen}");
+    assert!(!screen.contains("isn't"), "{screen}");
+}
+
+#[test]
 fn shows_a_segment_only_from_a_value() {
     let mut f = Fixture::new(None);
     f.open(Section::Segment(Kind::Cost));

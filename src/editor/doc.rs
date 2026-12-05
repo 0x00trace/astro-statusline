@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use toml_edit::{Array, DocumentMut, Item, Key, Table, TableLike, Value};
 
-use crate::config::{self, Config, DEFAULTS};
+use crate::config::{self, CompactWindow, Config, DEFAULTS};
 use crate::segments::{Item as Entry, Kind};
 use crate::style::Style;
 
@@ -36,6 +36,10 @@ pub enum Field {
     MaxWidth(Kind),
     /// `[directory] mode`.
     DirectoryMode,
+    /// `[context] scale`.
+    ContextScale,
+    /// `[context] compact_window`.
+    CompactWindow,
 }
 
 /// The TOML type a field is written as.
@@ -46,6 +50,8 @@ enum Shape {
     /// An integer or a float.
     Number,
     List,
+    /// Text, or a whole number.
+    TextOrInteger,
 }
 
 impl Field {
@@ -66,6 +72,8 @@ impl Field {
             Field::ShowFrom(kind) => ("show_from", kind.name()),
             Field::MaxWidth(kind) => ("max_width", kind.name()),
             Field::DirectoryMode => ("directory", "mode"),
+            Field::ContextScale => ("context", "scale"),
+            Field::CompactWindow => ("context", "compact_window"),
         }
     }
 
@@ -76,6 +84,7 @@ impl Field {
             }
             Field::ShowFrom(_) => Shape::Number,
             Field::Thresholds(_) => Shape::List,
+            Field::CompactWindow => Shape::TextOrInteger,
             _ => Shape::Text,
         }
     }
@@ -105,6 +114,18 @@ impl Field {
                 // Written as the config file spells it, so " Last  2" reads "last 2".
                 let mode = config::parse_directory_mode(text)?;
                 return Ok(Value::from(mode.to_string()));
+            }
+            Field::ContextScale => {
+                let scale = config::parse_context_scale(text)?;
+                return Ok(Value::from(scale.to_string()));
+            }
+            Field::CompactWindow => {
+                // A number of tokens is written as a number, so "400k" reads 400000.
+                return Ok(match config::parse_compact_window(text)? {
+                    // At most 1000000000, so it fits.
+                    CompactWindow::Tokens(tokens) => Value::from(tokens as i64),
+                    window => Value::from(window.to_string()),
+                });
             }
             Field::Template(kind) => kind.parse_template(text).map(drop),
             Field::Style("separator") => config::parse_separator_style(text).map(drop),
@@ -221,6 +242,10 @@ impl Doc {
             (Shape::List, _) => Some(format!("{text} isn't a list; write it as [50, 80]")),
             (Shape::Text, item) if item.is_str() => field.value(&text).err(),
             (Shape::Text, _) => Some(format!("{text} isn't text; put it in quotes")),
+            (Shape::TextOrInteger, item) if item.is_str() || item.is_integer() => {
+                field.value(&text).err()
+            }
+            (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
         };
         Shown {
             text,

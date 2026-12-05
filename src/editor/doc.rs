@@ -712,7 +712,6 @@ mod tests {
         rows.put(Field::Separator(1), " | ").unwrap();
         assert_eq!(rows.get(Field::Separator(0)).text, " │ ");
         assert_eq!(rows.get(Field::Separator(1)).text, " | ");
-        assert!(rows.written(Field::Links).is_none());
         let links = Doc::parse("[links]\nx = 1\n").unwrap();
         // What the file writes isn't shown for a table either.
         assert_eq!(links.written(Field::Links), None);

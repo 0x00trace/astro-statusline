@@ -202,7 +202,7 @@ pub fn render_row(
         let mut out = String::new();
         for (i, segment) in segments.iter().enumerate() {
             // Opened and closed around whatever text is left, however much a cut took, and left out
-            // when a cut took it all, so a row with no room stays empty.
+            // when a cut took it all, so a row with no room gets no link.
             let link = segment.link.as_ref().filter(|_| !segment.pieces.is_empty());
             if let Some(url) = link {
                 out.push_str(&url.open());

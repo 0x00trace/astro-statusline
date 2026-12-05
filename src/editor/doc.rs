@@ -263,15 +263,23 @@ impl Doc {
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
             (Shape::Boolean, item) if item.is_bool() => None,
             (Shape::Boolean, item) if item.is_str() => Some(format!(
-                "{key} {text:?} is text; write true or false without quotes"
+                "{key} {} is text; write true or false without quotes",
+                written(item)
             )),
-            (Shape::Boolean, _) => Some(format!("{key} {text} isn't true or false")),
+            (Shape::Boolean, item) => Some(format!("{key} {} isn't true or false", written(item))),
         };
         Shown {
             text,
             set: true,
             error,
         }
+    }
+
+    /// The field's value as the file writes it, a string in quotes, or `None` when the file leaves
+    /// it out.
+    pub fn written(&self, field: Field) -> Option<String> {
+        let (table, key) = field.path();
+        lookup(&self.0, table, key).map(written)
     }
 
     /// Sets the field from the text typed into it, or says what is wrong with the text. An optional
@@ -462,6 +470,13 @@ fn lookup<'d>(doc: &'d DocumentMut, table: &str, key: &str) -> Option<&'d Item> 
 fn text_of(item: &Item) -> String {
     match item.as_value() {
         Some(Value::String(text)) => text.value().clone(),
+        _ => written(item),
+    }
+}
+
+/// A value as the file writes it, a string in quotes and escapes.
+fn written(item: &Item) -> String {
+    match item.as_value() {
         Some(value) => {
             // A value's decor holds the spaces and any comment around it.
             let mut value = value.clone();

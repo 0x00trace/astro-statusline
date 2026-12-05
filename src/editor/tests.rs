@@ -415,8 +415,18 @@ fn turns_links_on_and_off() {
         error,
         "links \"true\" is text; write true or false without quotes"
     );
-    assert!(!f.screen(110, 30).contains("Links         on"));
+    assert!(
+        f.screen(110, 30).contains("Links         \"true\""),
+        "{}",
+        f.screen(110, 30)
+    );
     assert!(config::parse(&f.app.doc.text()).is_err());
+    // In TOML's own escapes, so the value can be copied back into the file.
+    let f = Fixture::new(Some("links = \"a\\u0007b\"\n"));
+    assert_eq!(
+        f.app.doc.get(Field::Links).error.unwrap(),
+        "links \"a\\u0007b\" is text; write true or false without quotes"
+    );
     let f = Fixture::new(Some("links = 1\n"));
     assert_eq!(
         f.app.doc.get(Field::Links).error.unwrap(),

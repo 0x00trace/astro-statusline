@@ -337,8 +337,9 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
                     };
                     spans.push(Span::styled(unset, dim()));
                 } else if field == Field::Links && shown.error.is_some() {
-                    // As written, so a mistake doesn't read as on or off.
-                    spans.push(Span::raw(shown.text.clone()));
+                    // As the file writes it, quotes and all, so a mistake doesn't read as on or off.
+                    let written = app.doc.written(field).unwrap_or(shown.text);
+                    spans.push(Span::raw(written));
                 } else {
                     spans.extend(value_spans(field, &shown.text, &usage_sample(app)));
                 }

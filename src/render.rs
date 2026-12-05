@@ -268,6 +268,12 @@ fn fit(
         && only.width() > max_width
     {
         truncate(&mut only.pieces, max_width);
+        // A segment cut to nothing goes, so nothing is drawn around it, such as a closing
+        // powerline separator.
+        if only.pieces.is_empty() {
+            segments.clear();
+            *boundary = 0;
+        }
     }
 }
 

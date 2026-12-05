@@ -307,6 +307,26 @@ fn draws_no_link_around_a_segment_cut_to_nothing() {
 }
 
 #[test]
+fn draws_no_powerline_separator_in_a_row_with_no_room() {
+    let config = "segments = [\"model\"]\n\
+                  [colors]\nseparator = \"powerline\"\nmodel = \"white on blue\"\n\
+                  [format]\nseparator = \">\"";
+    let input = br#"{"model": {"display_name": "Opus"}}"#;
+    // 4 columns are all Claude Code's edges, and with 5 the one column left is the closing
+    // separator's, so neither leaves room for any text.
+    for columns in ["4", "5"] {
+        let out = run_with_config(Some(config), input, &[("COLUMNS", columns)]);
+        assert_eq!(out.stdout, "\n", "{columns}");
+    }
+    let padded = format!("padding = 3\n{config}");
+    let out = run_with_config(Some(&padded), input, &[("COLUMNS", "10")]);
+    assert_eq!(out.stdout, "\n");
+    // With room for an ellipsis, the row still ends in its closing separator.
+    let out = run_with_config(Some(config), input, &[("COLUMNS", "6")]);
+    assert_eq!(out.stdout, "\x1b[37;44m…\x1b[0m\x1b[34m>\x1b[0m\n");
+}
+
+#[test]
 fn links_take_no_columns() {
     let segments = "segments = [\"model\", \"directory\", \"repo\", \"pr\", \"fill\", \"cost\"]";
     let mut dropped = false;

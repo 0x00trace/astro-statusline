@@ -165,6 +165,27 @@ fn shows_the_pull_request_only_while_claude_code_sends_it() {
     assert_eq!(out.stderr, "");
 }
 
+#[test]
+fn shows_the_session_details_only_while_claude_code_sends_them() {
+    let config = "segments = [\"model\", \"session\"]";
+    let draw = |input: &[u8]| run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    for input in [
+        &br#"{"model": {"display_name": "Opus"}}"#[..],
+        br#"{"model": {"display_name": "Opus"}, "effort": null, "fast_mode": null}"#,
+        br#"{"model": {"display_name": "Opus"}, "effort": {"level": 3}, "fast_mode": true}"#,
+    ] {
+        let out = draw(input);
+        assert_eq!(out.stdout, "Opus\n");
+        assert_eq!(out.stderr, "");
+    }
+    let out = draw(
+        br#"{"model": {"display_name": "Opus"}, "effort": {"level": "xhigh"}, "fast_mode": true,
+            "thinking": {"enabled": true}, "version": "2.1.90"}"#,
+    );
+    assert_eq!(out.stdout, "Opus │ xhigh fast\n");
+    assert_eq!(out.stderr, "");
+}
+
 /// A session with something to link in each segment that links.
 const LINKABLE: &[u8] = br#"{"model": {"display_name": "Opus"},
     "workspace": {"current_dir": "/home/me/my proj",

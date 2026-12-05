@@ -66,10 +66,11 @@ context = "black on usage"
 five_hour = "black on usage"
 seven_day = "black on usage"
 cost = "white on 238"
-# For repo, worktree, and pr, if you add them to lines.
+# For repo, worktree, pr, and session, if you add them to lines.
 repo = "black on bright_blue"
 worktree = "black on bright_magenta"
 pr = "black on bright_cyan"
+session = "black on yellow"
 separator = "powerline"
 
 [format]
@@ -83,10 +84,11 @@ context = " ctx {percent:bold black} "
 five_hour = " 5h {percent:bold black} "
 seven_day = " 7d {percent:bold black} "
 cost = " {usd} "
-# For repo, worktree, and pr, if you add them to lines.
+# For repo, worktree, pr, and session, if you add them to lines.
 repo = " {owner}/{name} "
 worktree = " wt {name} "
 pr = " PR #{number}[ {review_state}] "
+session = " {effort}[ {fast}] "
 "##;
 
 const DASHBOARD: &str = r##"# astro-statusline: the Dashboard preset. Two rows, with bars, graphs, and predictions.

@@ -26,6 +26,7 @@ pub struct Scenario {
 const MID_SESSION: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
+    "session_name": "fix-login-redirect", "effort": {"level": "high"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "default"}, "version": "2.1.337",
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
     "rate_limits": {
@@ -38,6 +39,7 @@ const MID_SESSION: &str = r#"{
 const FRESH: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
+    "effort": {"level": "high"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "default"}, "version": "2.1.337",
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": null, "context_window_size": 200000},
     "cost": {"total_cost_usd": 0, "total_duration_ms": 4000, "total_api_duration_ms": 0, "total_lines_added": 0, "total_lines_removed": 0}
@@ -46,6 +48,7 @@ const FRESH: &str = r#"{
 const NEAR_THE_LIMITS: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
+    "session_name": "migrate-billing", "effort": {"level": "max"}, "fast_mode": true, "thinking": {"enabled": true}, "output_style": {"name": "default"}, "version": "2.1.337",
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 91, "total_input_tokens": 364000, "context_window_size": 1000000},
     "rate_limits": {
@@ -60,6 +63,7 @@ const NEAR_THE_LIMITS: &str = r#"{
 const IN_A_WORKTREE: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
+    "session_name": "my-feature", "effort": {"level": "xhigh"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "default"}, "agent": {"name": "security-reviewer"}, "version": "2.1.337",
     "workspace": {
         "current_dir": "/home/you/my-project/.claude/worktrees/my-feature",
         "project_dir": "/home/you/my-project/.claude/worktrees/my-feature",
@@ -79,6 +83,7 @@ const IN_A_WORKTREE: &str = r#"{
 const OUTSIDE_GIT: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
+    "session_name": "fix-login-redirect", "effort": {"level": "high"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "default"}, "version": "2.1.337",
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project"},
     "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
     "rate_limits": {
@@ -91,6 +96,7 @@ const OUTSIDE_GIT: &str = r#"{
 const NO_SUBSCRIPTION: &str = r#"{
     "session_id": "preview",
     "model": {"display_name": "Opus 5.5"},
+    "session_name": "add-tests", "effort": {"level": "medium"}, "fast_mode": false, "thinking": {"enabled": true}, "output_style": {"name": "Explanatory"}, "version": "2.1.337",
     "workspace": {"current_dir": "/home/you/my-project", "project_dir": "/home/you/my-project", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}},
     "context_window": {"used_percentage": 30, "total_input_tokens": 60000, "context_window_size": 200000},
     "cost": {"total_cost_usd": 3.4, "total_duration_ms": 7200000, "total_api_duration_ms": 1980000, "total_lines_added": 412, "total_lines_removed": 97}
@@ -314,6 +320,16 @@ mod tests {
             line(5)
         );
         assert!(!line(6).contains("main"));
+    }
+
+    #[test]
+    fn draws_the_session_details_each_sample_has() {
+        let config = config::parse("segments = [\"session\"]").unwrap();
+        let line =
+            |index: usize| plain(&to_line(&lines(&config, &SCENARIOS[index], 200).join("\n")));
+        assert_eq!(line(0), "high");
+        assert_eq!(line(2), "max fast");
+        assert_eq!(line(5), "xhigh");
     }
 
     #[test]

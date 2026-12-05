@@ -38,6 +38,7 @@ pub enum Kind {
     SevenDay,
     Cost,
     Cache,
+    Vim,
 }
 
 /// What a segment's value is, which decides its usage colors, `[thresholds]`, and `[show_from]`.
@@ -87,7 +88,7 @@ const RATE_LIMIT: &[&str] = &[
 ];
 
 /// Every segment, in the default display order, each at its `Kind`'s place.
-pub const SPECS: [Spec; 12] = [
+pub const SPECS: [Spec; 13] = [
     Spec {
         kind: Kind::Model,
         name: "model",
@@ -255,6 +256,20 @@ pub const SPECS: [Spec; 12] = [
         priority: 42,
         style: "bright_green",
         template: "cache {state}[ {expires_in}]",
+        measure: Measure::Text,
+        shown: false,
+    },
+    Spec {
+        kind: Kind::Vim,
+        name: "vim",
+        label: "Vim mode",
+        placeholders: &["mode"],
+        history: &[],
+        // After the directory: with Claude Code's own indicator hidden, it's the only place the
+        // mode shows.
+        priority: 85,
+        style: "bold",
+        template: "{mode}",
         measure: Measure::Text,
         shown: false,
     },
@@ -668,6 +683,19 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             }
             (text, None)
         }
+        Kind::Vim => {
+            let mode = session
+                .vim
+                .as_ref()?
+                .mode
+                .clone()
+                .filter(|mode| !mode.is_empty())?;
+            let text = template.render(|key| match key {
+                "mode" => Some(mode.clone()),
+                _ => None,
+            });
+            (text?, None)
+        }
     };
     // `usage` in a style becomes the usage color of the percentage drawn.
     let resolve = |style: &Style| usage.map_or_else(|| style.clone(), |usage| style.resolve(usage));
@@ -875,6 +903,7 @@ mod tests {
         "agent": {"name": "security-reviewer"},
         "version": "2.1.90",
         "prompt_cache": {"warm": true, "expires_at": 1738422240, "ttl": "5m", "hit_ratio": 0.91},
+        "vim": {"mode": "INSERT"},
         "workspace": {
             "current_dir": "/home/me/proj",
             "project_dir": "/home/me/proj",
@@ -1565,6 +1594,18 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_vim_mode() {
+        let vim = crate::config::parse("segments = [\"vim\"]").unwrap();
+        let shown: Vec<String> = draw(FULL, &vim).iter().map(|s| s.text()).collect();
+        assert_eq!(shown, ["INSERT"]);
+        let visual_line = r#"{"vim": {"mode": "VISUAL LINE"}}"#;
+        assert_eq!(
+            text_with(Kind::Vim, "-- {mode} --", visual_line).as_deref(),
+            Some("-- VISUAL LINE --")
+        );
+    }
+
+    #[test]
     fn leaves_out_segments_without_data() {
         assert!(texts("{}").is_empty());
         assert_eq!(texts(r#"{"cwd": "/"}"#), Vec::<String>::new());
@@ -1576,6 +1617,16 @@ mod tests {
         }"#;
         assert_eq!(texts(early), ["7d 3%"]);
         let extras = crate::config::parse("segments = [\"repo\", \"worktree\", \"pr\"]").unwrap();
+        let vim = crate::config::parse("segments = [\"vim\"]").unwrap();
+        for input in [
+            "{}",
+            r#"{"vim": null}"#,
+            r#"{"vim": {}}"#,
+            r#"{"vim": {"mode": ""}}"#,
+            r#"{"vim": {"mode": 2}}"#,
+        ] {
+            assert!(draw(input, &vim).is_empty(), "{input}");
+        }
         let cache = crate::config::parse("segments = [\"cache\"]").unwrap();
         for input in [
             "{}",

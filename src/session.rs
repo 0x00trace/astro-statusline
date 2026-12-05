@@ -56,6 +56,16 @@ pub struct Session {
     /// The main conversation's prompt cache. Present after its first API response.
     #[serde(default, deserialize_with = "lenient")]
     pub prompt_cache: Option<PromptCache>,
+    /// Present only while vim mode is on.
+    #[serde(default, deserialize_with = "lenient")]
+    pub vim: Option<Vim>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Vim {
+    /// `NORMAL`, `INSERT`, `VISUAL`, or `VISUAL LINE`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -425,6 +435,20 @@ mod tests {
         assert!(
             Session::parse(br#"{"prompt_cache": null}"#)
                 .prompt_cache
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn reads_the_vim_mode() {
+        let session = Session::parse(br#"{"vim": {"mode": "VISUAL LINE"}}"#);
+        assert_eq!(session.vim.unwrap().mode.as_deref(), Some("VISUAL LINE"));
+        assert!(Session::parse(br#"{"vim": null}"#).vim.is_none());
+        assert!(
+            Session::parse(br#"{"vim": {"mode": 1}}"#)
+                .vim
+                .unwrap()
+                .mode
                 .is_none()
         );
     }

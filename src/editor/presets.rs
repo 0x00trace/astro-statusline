@@ -66,13 +66,14 @@ context = "black on usage"
 five_hour = "black on usage"
 seven_day = "black on usage"
 cost = "white on 238"
-# For repo, worktree, pr, session, cache, and vim, if you add them to lines.
+# For repo, worktree, pr, session, cache, vim, and spend_limit, if you add them to lines.
 repo = "black on bright_blue"
 worktree = "black on bright_magenta"
 pr = "black on bright_cyan"
 session = "black on yellow"
 cache = "black on bright_green"
 vim = "bold black on white"
+spend_limit = "black on usage"
 separator = "powerline"
 
 [format]
@@ -86,13 +87,14 @@ context = " ctx {percent:bold black} "
 five_hour = " 5h {percent:bold black} "
 seven_day = " 7d {percent:bold black} "
 cost = " {usd} "
-# For repo, worktree, pr, session, cache, and vim, if you add them to lines.
+# For repo, worktree, pr, session, cache, vim, and spend_limit, if you add them to lines.
 repo = " {owner}/{name} "
 worktree = " wt {name} "
 pr = " PR #{number}[ {review_state}] "
 session = " {effort}[ {fast}] "
 cache = " cache {state}[ {expires_in}] "
 vim = " {mode} "
+spend_limit = " spend {percent:bold black} "
 "##;
 
 const DASHBOARD: &str = r##"# astro-statusline: the Dashboard preset. Two rows, with bars, graphs, and predictions.
@@ -108,6 +110,8 @@ context = "ctx {bar} {percent} {graph}[ full in {eta}]"
 five_hour = "5h {bar} {percent}[ ({delta})][ ⚠ limit in {eta}][ resets {resets_in}]"
 seven_day = "7d {bar} {percent}[ ({delta})][ → {projected}]"
 cost = "{usd} {graph}[ ({rate}/h)]"
+# For spend_limit, a Claude apps gateway's spend limit, if you add it to lines.
+spend_limit = "spend {bar} {percent}[ ({delta})][ {spent} of {limit}][ resets {resets_in}]"
 
 [bar]
 width = 8

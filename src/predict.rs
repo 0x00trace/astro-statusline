@@ -6,6 +6,75 @@ pub const FIVE_HOURS: f64 = 5.0 * 3600.0;
 /// The length of the 7-day rate-limit window, in seconds.
 pub const SEVEN_DAYS: f64 = 7.0 * 86400.0;
 
+/// The length of a spend limit's `period` that resets at `resets_at`, in seconds: a day, a week,
+/// or the calendar month before `resets_at`, in UTC, from the same day and time of the month
+/// before (or that month's last day, when it's shorter). `None` for any other period, or a
+/// monthly `resets_at` before 1970 or from the year 5000.
+pub fn period_length(period: &str, resets_at: f64) -> Option<f64> {
+    match period {
+        "daily" => Some(86400.0),
+        "weekly" => Some(SEVEN_DAYS),
+        "monthly" => {
+            if !(0.0..95_617_584_000.0).contains(&resets_at) {
+                return None;
+            }
+            // `as` rounds toward zero, and the range check keeps it in range.
+            let seconds = resets_at as i64;
+            let days = seconds / 86400;
+            let (year, month, day) = civil_from_days(days);
+            let (year, month) = if month == 1 {
+                (year - 1, 12)
+            } else {
+                (year, month - 1)
+            };
+            let start = days_from_civil(year, month, day.min(days_in_month(year, month)));
+            // The start is at the same time of day, so the length is in whole days.
+            Some(((days - start) * 86400) as f64)
+        }
+        _ => None,
+    }
+}
+
+/// The date `days` after 1970-01-01, as (year, month, day), for days not before it. From Howard
+/// Hinnant's `civil_from_days`.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// The days from 1970-01-01 to a date not before it. From Howard Hinnant's `days_from_civil`.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year / 400;
+    let year_of_era = year - era * 400;
+    let shifted_month = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        _ => 31,
+    }
+}
+
 /// Too early in a window, a burst of use would project wildly, so pace waits for this share of it.
 const MIN_ELAPSED_SHARE: f64 = 0.15;
 
@@ -106,6 +175,33 @@ mod tests {
     /// A 5-hour window `hours_left` from resetting.
     fn five_hour(used: f64, hours_left: f64) -> Option<Pace> {
         pace(used, NOW as f64 + hours_left * 3600.0, NOW, FIVE_HOURS)
+    }
+
+    #[test]
+    fn measures_a_spend_limit_s_period() {
+        const DAY: f64 = 86400.0;
+        assert_eq!(period_length("daily", 1_739_577_600.0), Some(DAY));
+        assert_eq!(period_length("weekly", 1_739_577_600.0), Some(7.0 * DAY));
+        let month = |resets_at: f64| period_length("monthly", resets_at).map(|s| s / DAY);
+        // 2025-03-01 00:00 UTC: February, 28 days.
+        assert_eq!(month(1_740_787_200.0), Some(28.0));
+        // 2024-03-01: February of a leap year.
+        assert_eq!(month(1_709_251_200.0), Some(29.0));
+        // 2025-01-01: December of the year before.
+        assert_eq!(month(1_735_689_600.0), Some(31.0));
+        // 2025-02-15 00:00: from 2025-01-15.
+        assert_eq!(month(1_739_577_600.0), Some(31.0));
+        // 2025-03-31 12:00: from February's last day, at the same time, 2025-02-28 12:00.
+        assert_eq!(month(1_743_422_400.0), Some(31.0));
+        // A fraction of a second doesn't change it.
+        assert_eq!(month(1_740_787_200.75), Some(28.0));
+        // 1970-01-31 00:00, from 1969-12-31.
+        assert_eq!(month(2_592_000.0), Some(31.0));
+        for odd in [-1.0, f64::NAN, f64::INFINITY, 95_617_584_000.0, 1e300] {
+            assert_eq!(month(odd), None, "{odd}");
+        }
+        assert_eq!(period_length("yearly", 1_739_577_600.0), None);
+        assert_eq!(period_length("", 1_739_577_600.0), None);
     }
 
     #[test]

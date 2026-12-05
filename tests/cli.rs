@@ -204,6 +204,33 @@ fn shows_the_vim_mode_only_while_vim_mode_is_on() {
     assert_eq!(out.stderr, "");
 }
 
+#[test]
+fn shows_the_spend_limit_only_while_claude_code_sends_it() {
+    let config = "segments = [\"model\", \"spend_limit\"]\n\
+                  format.spend_limit = \"spend {percent}[ {spent} of {limit}]\"";
+    let draw = |input: &[u8]| run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    for input in [
+        &br#"{"model": {"display_name": "Opus"}}"#[..],
+        br#"{"model": {"display_name": "Opus"}, "rate_limits": {"spend_limit": null}}"#,
+        br#"{"model": {"display_name": "Opus"}, "rate_limits": {"spend_limit": {"period": "daily"}}}"#,
+    ] {
+        let out = draw(input);
+        assert_eq!(out.stdout, "Opus\n");
+        assert_eq!(out.stderr, "");
+    }
+    let out = draw(
+        br#"{"model": {"display_name": "Opus"}, "rate_limits": {"spend_limit":
+            {"used_percentage": 62.8, "resets_at": 1739577600}}}"#,
+    );
+    assert_eq!(out.stdout, "Opus │ spend 63%\n");
+    let out = draw(
+        br#"{"model": {"display_name": "Opus"}, "rate_limits": {"spend_limit":
+            {"used_percentage": 105, "used_usd": 525, "limit_usd": 500, "period": "monthly"}}}"#,
+    );
+    assert_eq!(out.stdout, "Opus │ spend 105% $525.00 of $500.00\n");
+    assert_eq!(out.stderr, "");
+}
+
 /// A session with something to link in each segment that links.
 const LINKABLE: &[u8] = br#"{"model": {"display_name": "Opus"},
     "workspace": {"current_dir": "/home/me/my proj",

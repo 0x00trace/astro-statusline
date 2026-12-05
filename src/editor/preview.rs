@@ -188,6 +188,7 @@ fn history(session: &Session) -> Vec<Sample> {
                 context_size: now.context_size,
                 five_hour: scale(now.five_hour),
                 seven_day: scale(now.seven_day),
+                spend_limit: scale(now.spend_limit),
                 cost: now.cost.map(|cost| cost * spent),
             }
         })

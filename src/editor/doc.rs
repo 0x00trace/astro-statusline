@@ -796,34 +796,34 @@ mod tests {
         assert_eq!(
             doc.drop_sequence(),
             [
-                Branch, Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Directory,
-                Vim, Model, Context
+                Branch, Cost, Cache, Repo, Session, SevenDay, Pr, SpendLimit, FiveHour, Worktree,
+                Directory, Vim, Model, Context
             ]
         );
         // Moving the cost first leaves the rest in the default order after it.
         doc.set_drop_sequence(&[
-            Cost, Branch, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Directory, Vim,
-            Model, Context,
+            Cost, Branch, Cache, Repo, Session, SevenDay, Pr, SpendLimit, FiveHour, Worktree,
+            Directory, Vim, Model, Context,
         ]);
         assert_eq!(
             doc.text(),
             "# Mine.\ndrop_order = [\"cost\", \"branch\"]  # first\n[colors]\n"
         );
         doc.set_drop_sequence(&[
-            Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Branch, Directory, Vim,
-            Model, Context,
+            Cost, Cache, Repo, Session, SevenDay, Pr, SpendLimit, FiveHour, Worktree, Branch,
+            Directory, Vim, Model, Context,
         ]);
         assert_eq!(doc.text(), "[colors]\n");
         assert!(!doc.has_drop_order());
 
         let mut doc = Doc::parse("[colors]\n").unwrap();
         doc.set_drop_sequence(&[
-            Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Branch, Directory, Vim,
-            Context, Model,
+            Cost, Cache, Repo, Session, SevenDay, Pr, SpendLimit, FiveHour, Worktree, Branch,
+            Directory, Vim, Context, Model,
         ]);
         assert_eq!(
             doc.text(),
-            "drop_order = [\"cost\", \"cache\", \"repo\", \"session\", \"seven_day\", \"pr\", \"five_hour\", \"worktree\", \"branch\", \"directory\", \"vim\", \"context\"]\n[colors]\n"
+            "drop_order = [\"cost\", \"cache\", \"repo\", \"session\", \"seven_day\", \"pr\", \"spend_limit\", \"five_hour\", \"worktree\", \"branch\", \"directory\", \"vim\", \"context\"]\n[colors]\n"
         );
         assert!(config::parse(&doc.text()).is_ok());
     }

@@ -47,6 +47,8 @@ pub struct Sample {
     pub seven_day: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend_limit: Option<f64>,
 }
 
 impl Sample {
@@ -66,6 +68,9 @@ impl Sample {
                 .and_then(|r| r.seven_day.as_ref())
                 .and_then(|l| l.used_percentage),
             cost: session.cost.as_ref().and_then(|c| c.total_cost_usd),
+            spend_limit: rate_limits
+                .and_then(|r| r.spend_limit.as_ref())
+                .and_then(|l| l.used_percentage),
         }
     }
 
@@ -73,8 +78,8 @@ impl Sample {
     /// that changed nothing compares equal and writes nothing.
     fn same_values(&self, other: &Sample) -> bool {
         let context = |s: &Sample| (s.context, s.context_tokens, s.context_size);
-        (context(self), self.five_hour, self.seven_day, self.cost)
-            == (context(other), other.five_hour, other.seven_day, other.cost)
+        let limits = |s: &Sample| (s.five_hour, s.seven_day, s.spend_limit);
+        (context(self), limits(self), self.cost) == (context(other), limits(other), other.cost)
     }
 }
 
@@ -253,6 +258,30 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["abc.json"]);
+    }
+
+    #[test]
+    fn records_the_spend_limit_and_reads_files_without_it() {
+        let session =
+            Session::parse(br#"{"rate_limits": {"spend_limit": {"used_percentage": 62.8}}}"#);
+        let current = Sample::new(&session, 100);
+        assert_eq!(current.spend_limit, Some(62.8));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("abc.json");
+        // A file written before the spend limit was recorded.
+        fs::write(&path, r#"{"samples": [{"t": 50, "seven_day": 3.0}]}"#).unwrap();
+        let (samples, error) = record(&path, current);
+        assert_eq!(error, None);
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].spend_limit, None);
+        assert_eq!(load(&path).unwrap(), samples);
+        // A change in the spend limit alone is a change.
+        let more = Sample {
+            t: 101,
+            spend_limit: Some(63.0),
+            ..current
+        };
+        assert_eq!(record(&path, more).0.len(), 3);
     }
 
     #[test]

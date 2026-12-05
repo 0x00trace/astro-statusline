@@ -18,11 +18,12 @@ can add bars, graphs, predictions, and more rows.
 
 The 5-hour limit has a segment too, `five_hour`. It isn't in the default layout while Claude Code
 doesn't send a 5-hour limit. To show it when it does, add `"five_hour"` to `segments` in the config
-file, or under Layout in `astro-statusline config`. Six more segments are left out of the default
-layout, and added the same way: `repo`, the repository, such as `anthropics/claude-code`,
+file, or under Layout in `astro-statusline config`. Seven more segments are left out of the
+default layout, and added the same way: `repo`, the repository, such as `anthropics/claude-code`,
 `worktree`, the git worktree the session is in, `pr`, the current branch's open pull request,
 `session`, the effort level, fast mode, and other details of the session, `cache`, whether the
-prompt cache is warm and how long it stays so, and `vim`, the vim mode while vim mode is on.
+prompt cache is warm and how long it stays so, `vim`, the vim mode while vim mode is on, and
+`spend_limit`, how much of a Claude apps gateway's spend limit you've used.
 
 ## Install
 
@@ -94,15 +95,16 @@ Every key is optional. These are the defaults:
 # The segments to show, left to right. Leave one out to hide it. five_hour, the 5-hour limit,
 # is left out while Claude Code doesn't send one; add it to show it again. repo, the repository,
 # worktree, pr, the open pull request, session, the effort and other session details, cache, the
-# prompt cache, and vim, the vim mode, are left out too; add them to show them.
+# prompt cache, vim, the vim mode, and spend_limit, a Claude apps gateway's spend limit, are left
+# out too; add them to show them.
 segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 # Or several rows, top to bottom, instead of segments:
 # lines = [["model", "directory", "branch"], ["context", "seven_day", "cost"]]
 # "fill" in a row pushes the segments after it to the right edge.
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
-# order: cost, cache, repo, session, seven_day, pr, five_hour, worktree, branch, directory, vim,
-# model, and context last.
+# order: cost, cache, repo, session, seven_day, pr, spend_limit, five_hour, worktree, branch,
+# directory, vim, model, and context last.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -124,6 +126,7 @@ pr = "bright_cyan"
 context = "usage"
 five_hour = "usage"
 seven_day = "usage"
+spend_limit = "usage"
 cost = "dim"
 cache = "bright_green"
 vim = "bold"
@@ -138,9 +141,11 @@ usage_high = "red"
 context = [50, 80]
 five_hour = [50, 80]
 seven_day = [50, 80]
+spend_limit = [50, 80]
 
-# Show a segment only from this value up: a percent for context, five_hour, and seven_day, and
-# dollars for cost, such as seven_day = 50 or cost = 1.0. A segment not named here always shows.
+# Show a segment only from this value up: a percent for context, five_hour, seven_day, and
+# spend_limit, and dollars for cost, such as seven_day = 50 or cost = 1.0. A segment not named here
+# always shows.
 [show_from]
 
 # The most columns a segment may take, cut short with … beyond, such as branch = 20. A segment
@@ -160,6 +165,7 @@ pr = "PR #{number}[ {review_state}]"
 context = "ctx {percent}"
 five_hour = "5h {percent}"
 seven_day = "7d {percent}"
+spend_limit = "spend {percent}"
 cost = "{usd}"
 cache = "cache {state}[ {expires_in}]"
 vim = "{mode}"
@@ -268,6 +274,7 @@ they come and go:
 | `pr` | `{number}` `{review_state}` `{kind}` `{url}` |
 | `context` | `{percent}` `{bar}` `{graph}` `{eta}` `{tokens}` `{size}` `{compact_at}` `{compact_percent}` `{full_percent}` |
 | `five_hour`, `seven_day` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` |
+| `spend_limit` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` `{spent}` `{limit}` `{period}` |
 | `cost` | `{usd}` `{rate}` `{graph}` `{added}` `{removed}` `{api_time}` |
 | `cache` | `{state}` `{expires_in}` `{ttl}` `{hit_ratio}` |
 | `vim` | `{mode}` |
@@ -324,6 +331,13 @@ they come and go:
 - `{mode}` on the vim mode: `NORMAL`, `INSERT`, `VISUAL`, or `VISUAL LINE`. Claude Code sends it
   only while vim mode is on. It also shows the mode below the prompt, as `-- INSERT --`; to show it
   only on the status line, add `"hideVimModeIndicator": true` to the `statusLine` settings.
+- `{spent}`, `{limit}`, `{period}` on the spend limit: the dollars spent and the limit, such as
+  `$314.12` and `$500.00`, and the period, `daily`, `weekly`, or `monthly`. Claude Code sends the
+  spend limit only behind a Claude apps gateway that has one, and reads these three from the gateway
+  about every five minutes, from v2.1.284, so they can be missing: put them in brackets. Its
+  `{percent}` goes past 100% once the limit is passed. The period sets the window that
+  `{projected}`, `{eta}`, `{target}`, and `{delta}` count over: a day, a week, or the calendar month
+  before the reset, in UTC. Without it, those four are missing.
 
 A segment still needs the data it's about: the context segment shows only with a context percentage,
 the cost segment only with a cost, and so on, whatever the template says. A value outside brackets
@@ -468,13 +482,13 @@ context `{eta}` in the config, nothing is written.
 ## Behavior
 
 - **Narrow terminals**: Claude Code passes the terminal width in `COLUMNS`. When a row doesn't fit,
-  segments drop in this order: cost, prompt cache, repository, session, 7-day, pull request, 5-hour,
-  worktree, branch, directory, vim mode, model. Context goes last. The order holds wherever the
-  config puts them, and each row is fitted on its own. `drop_order` names segments to drop first, in
-  its order, ahead of the rest: `drop_order = ["branch"]` drops the branch before the cost. A row
-  gets the terminal width less 4 columns, which Claude Code keeps at its edges. If you set `padding`
-  in Claude Code's `statusLine` settings, set the same `padding` here: Claude Code takes that many
-  columns at each end, and the config can't read it from there.
+  segments drop in this order: cost, prompt cache, repository, session, 7-day, pull request, spend
+  limit, 5-hour, worktree, branch, directory, vim mode, model. Context goes last. The order holds
+  wherever the config puts them, and each row is fitted on its own. `drop_order` names segments to
+  drop first, in its order, ahead of the rest: `drop_order = ["branch"]` drops the branch before the
+  cost. A row gets the terminal width less 4 columns, which Claude Code keeps at its edges. If you
+  set `padding` in Claude Code's `statusLine` settings, set the same `padding` here: Claude Code
+  takes that many columns at each end, and the config can't read it from there.
 - **Color**: set `NO_COLOR` to any non-empty value to turn colors off, whatever the config says.
   It leaves [links](#links) on.
 - **Git**: the branch comes from the repository's `HEAD` file, so no `git` process runs. Linked

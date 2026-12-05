@@ -490,6 +490,18 @@ fn lists_the_pull_request_and_inserts_its_placeholders() {
 }
 
 #[test]
+fn shows_no_table_contents_for_a_links_table() {
+    let mut f = Fixture::new(Some("[links]\nx = 1\n"));
+    f.open(Section::Links);
+    let screen = f.screen(110, 30);
+    assert!(
+        screen.contains("links is a table; write true or false"),
+        "{screen}"
+    );
+    assert!(!screen.contains("x = 1"), "{screen}");
+}
+
+#[test]
 fn turns_links_on_and_off() {
     let mut f = Fixture::new(None);
     f.open(Section::Links);

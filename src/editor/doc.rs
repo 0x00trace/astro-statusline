@@ -58,6 +58,20 @@ enum Shape {
     Boolean,
 }
 
+impl Shape {
+    /// What a value of this shape is, as a mistake's message asks for it.
+    fn wanted(self) -> &'static str {
+        match self {
+            Shape::Text => "text in quotes",
+            Shape::Integer => "a whole number",
+            Shape::Number => "a number",
+            Shape::List => "a list such as [50, 80]",
+            Shape::TextOrInteger => "text or a whole number",
+            Shape::Boolean => "true or false",
+        }
+    }
+}
+
 impl Field {
     /// The table and key the field is written to. An empty table is the top of the file.
     pub fn path(self) -> (&'static str, &'static str) {
@@ -240,6 +254,26 @@ impl Doc {
                 error: None,
             };
         };
+        if item.is_table_like() || item.is_array_of_tables() {
+            // A table's contents aren't the value, so they aren't shown as if they were.
+            let name = match table {
+                "" => key.to_string(),
+                table => format!("{table}.{key}"),
+            };
+            let what = match item.is_array_of_tables() {
+                true => "a list of tables",
+                false => "a table",
+            };
+            let wanted = match field {
+                Field::Separator(_) => "text in quotes, or a list of text",
+                field => field.shape().wanted(),
+            };
+            return Shown {
+                text: String::new(),
+                set: true,
+                error: Some(format!("{name} is {what}; write {wanted}")),
+            };
+        }
         let text = text_of(item);
         let error = match (field.shape(), item) {
             (Shape::Integer, item) if item.is_integer() => field.value(&text).err(),
@@ -279,7 +313,10 @@ impl Doc {
     /// it out.
     pub fn written(&self, field: Field) -> Option<String> {
         let (table, key) = field.path();
-        lookup(&self.0, table, key).map(written)
+        // A table isn't a value the file writes for the field, so it isn't shown as one.
+        lookup(&self.0, table, key)
+            .filter(|item| !item.is_table_like() && !item.is_array_of_tables())
+            .map(written)
     }
 
     /// Sets the field from the text typed into it, or says what is wrong with the text. An optional
@@ -325,8 +362,14 @@ impl Doc {
     /// and otherwise as a list with one for each row.
     fn set_separator(&mut self, row: usize, value: Value) {
         let rows = self.rows().len().max(row + 1);
+        // A row whose separator is a mistake, such as a table, takes the default.
         let mut each: Vec<String> = (0..rows)
-            .map(|row| self.get(Field::Separator(row)).text)
+            .map(|row| match self.get(Field::Separator(row)) {
+                Shown {
+                    error: None, text, ..
+                } => text,
+                _ => lookup(&DEFAULT_DOC, "format", "separator").map_or_else(String::new, text_of),
+            })
             .collect();
         each[row] = value.as_str().unwrap_or_default().to_string();
         let value = if each.iter().all(|text| *text == each[0]) {
@@ -611,6 +654,67 @@ mod tests {
         assert!(error(Field::BarFull).contains("isn't one column wide"));
         assert!(error(Field::Template(Kind::Cost)).contains("unknown placeholder {percent}"));
         assert!(error(Field::GraphWidth).contains("isn't from 1 to 64"));
+    }
+
+    #[test]
+    fn says_a_key_given_a_table_is_a_table() {
+        for text in [
+            "padding.a = 1\n",
+            "[padding]\na = 1\n",
+            "padding = { a = 1 }\n",
+        ] {
+            let shown = doc(text).get(Field::Padding);
+            assert_eq!(
+                shown.error.as_deref(),
+                Some("padding is a table; write a whole number"),
+                "{text}"
+            );
+            // Not the table's contents, as if they were the value.
+            assert_eq!(shown.text, "", "{text}");
+            assert!(shown.set, "{text}");
+            // A value typed in its place replaces the table.
+            let mut fixed = doc(text);
+            fixed.put(Field::Padding, "2").unwrap();
+            assert_eq!(fixed.get(Field::Padding).error, None, "{text}");
+            assert_eq!(config::parse(&fixed.text()).unwrap().padding, 2, "{text}");
+        }
+        // Each says what to write instead.
+        let doc = doc(
+            "[bar.full]\nx = 1\n[thresholds.context]\nx = 1\n[show_from.cost]\nx = 1\n\
+             [links]\nx = 1\n[context.compact_window]\nx = 1\n[[format.separator]]\nx = 1\n",
+        );
+        let error = |field| doc.get(field).error.unwrap();
+        assert_eq!(
+            error(Field::BarFull),
+            "bar.full is a table; write text in quotes"
+        );
+        assert_eq!(
+            error(Field::Thresholds(Kind::Context)),
+            "thresholds.context is a table; write a list such as [50, 80]"
+        );
+        assert_eq!(
+            error(Field::ShowFrom(Kind::Cost)),
+            "show_from.cost is a table; write a number"
+        );
+        assert_eq!(error(Field::Links), "links is a table; write true or false");
+        assert_eq!(
+            error(Field::CompactWindow),
+            "context.compact_window is a table; write text or a whole number"
+        );
+        assert_eq!(
+            error(Field::Separator(0)),
+            "format.separator is a list of tables; write text in quotes, or a list of text"
+        );
+        // Setting one row's separator over a table gives the other rows the default, not
+        // nothing.
+        let mut rows =
+            Doc::parse("lines = [[\"model\"], [\"cost\"]]\n[format.separator]\nx = 1\n").unwrap();
+        rows.put(Field::Separator(1), " | ").unwrap();
+        assert_eq!(rows.get(Field::Separator(0)).text, " │ ");
+        assert_eq!(rows.get(Field::Separator(1)).text, " | ");
+        let links = Doc::parse("[links]\nx = 1\n").unwrap();
+        // What the file writes isn't shown for a table either.
+        assert_eq!(links.written(Field::Links), None);
     }
 
     #[test]

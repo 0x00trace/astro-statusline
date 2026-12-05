@@ -499,6 +499,33 @@ fn shows_a_hex_bar_width_without_a_mistake() {
 }
 
 #[test]
+fn keeps_a_hex_value_confirmed_unchanged() {
+    let mut f = Fixture::new(Some("padding = 0xA\n[bar]\nwidth = 0xA\n"));
+    f.open(Section::Bar);
+    // Bar width is the first field: open it and keep it as it is.
+    f.press(&[KeyCode::Enter, KeyCode::Enter]);
+    assert!(matches!(f.app.mode, Mode::Normal), "{}", f.screen(110, 30));
+    assert_eq!(f.app.doc.get(Field::BarWidth).error, None);
+    assert_eq!(config::parse(&f.app.doc.text()).unwrap().bar.width, 10);
+}
+
+#[test]
+fn reads_a_quoted_padding_as_matching_claude_code() {
+    let mut f = Fixture::new(Some("padding = \"10\"\n"));
+    let settings = f.dir.path().join("claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(
+        &settings,
+        r#"{"statusLine": {"command": "x", "padding": 10}}"#,
+    )
+    .unwrap();
+    f.app.refresh_claude();
+    f.open(Section::ClaudeCode);
+    let screen = f.screen(100, 30);
+    assert!(!screen.contains("Claude Code's padding is"), "{screen}");
+}
+
+#[test]
 fn shows_no_table_contents_for_a_links_table() {
     let mut f = Fixture::new(Some("[links]\nx = 1\n"));
     f.open(Section::Links);

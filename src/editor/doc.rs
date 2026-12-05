@@ -118,10 +118,7 @@ impl Field {
     pub fn value(self, text: &str) -> Result<Value, String> {
         match self {
             Field::ShowFrom(_) => {
-                let number: f64 = text
-                    .trim()
-                    .parse()
-                    .map_err(|_| format!("{text:?} isn't a number"))?;
+                let number = number(text).ok_or_else(|| format!("{text:?} isn't a number"))?;
                 let number = config::check_show_from(number)?;
                 // A whole number is written as one, as a person would.
                 return Ok(if number.fract() == 0.0 && number < 1e15 {
@@ -147,8 +144,12 @@ impl Field {
                 };
             }
             Field::CompactWindow => {
-                // A number of tokens is written as a number, so "400k" reads 400000.
-                return Ok(match config::parse_compact_window(text)? {
+                // A number of tokens is written as a number, so "400k" and 0x61A80 read 400000.
+                let window = match toml_integer(text) {
+                    Some(tokens) => config::parse_compact_window(&tokens.to_string()),
+                    None => config::parse_compact_window(text),
+                };
+                return Ok(match window? {
                     // At most 1000000000, so it fits.
                     CompactWindow::Tokens(tokens) => Value::from(tokens as i64),
                     window => Value::from(window.to_string()),
@@ -166,10 +167,8 @@ impl Field {
             Field::BarFull | Field::BarEmpty | Field::BarMarker => config::check_cell(text),
             Field::GraphChars => config::check_graph_chars(text).map(drop),
             Field::BarWidth | Field::GraphWidth | Field::Padding | Field::MaxWidth(_) => {
-                let number: u64 = text
-                    .trim()
-                    .parse()
-                    .map_err(|_| format!("{text:?} isn't a whole number"))?;
+                let number =
+                    unsigned(text).ok_or_else(|| format!("{text:?} isn't a whole number"))?;
                 match self {
                     Field::BarWidth => config::check_bar_width(number).map(drop),
                     Field::GraphWidth => config::check_graph_width(number).map(drop),
@@ -188,8 +187,9 @@ impl Field {
                     .split([',', ' '])
                     .filter(|word| !word.is_empty())
                     .map(|word| {
-                        word.parse::<i64>()
-                            .map_err(|_| format!("{word:?} isn't a whole number"))
+                        (word.parse::<i64>().ok())
+                            .or_else(|| toml_integer(word))
+                            .ok_or_else(|| format!("{word:?} isn't a whole number"))
                     })
                     .collect::<Result<Vec<i64>, String>>()?;
                 let pair = config::check_thresholds(&numbers)?;
@@ -275,25 +275,28 @@ impl Doc {
             };
         }
         let text = text_of(item);
-        // Numbers are checked by their value, as the config file reads them, so 0xA and 1_0 read
-        // 10, while the text shows them as the file writes them.
-        let checked = by_value(item).unwrap_or_else(|| text.clone());
+        // A number is checked as the file writes it, which the field reads as TOML does, so 0xA
+        // and 1_0 read 10, and a mistake names what the file says.
         let error = match (field.shape(), item) {
-            (Shape::Integer, item) if item.is_integer() => field.value(&checked).err(),
+            (Shape::Integer, item) if item.is_integer() => field.value(&text).err(),
             (Shape::Integer | Shape::Number, _) if item.is_str() => {
                 Some(format!("{text} isn't a number; write it without quotes"))
             }
             (Shape::Integer, _) => Some(format!("{text} isn't a whole number")),
             (Shape::Number, item) if item.is_integer() || item.is_float() => {
-                field.value(&checked).err()
+                field.value(&text).err()
             }
             (Shape::Number, _) => Some(format!("{text} isn't a number")),
-            (Shape::List, item) if item.is_array() => field.value(&checked).err(),
+            (Shape::List, item) if item.is_array() => field.value(&text).err(),
             (Shape::List, _) => Some(format!("{text} isn't a list; write it as [50, 80]")),
             (Shape::Text, item) if item.is_str() => field.value(&text).err(),
             (Shape::Text, _) => Some(format!("{text} isn't text; put it in quotes")),
-            (Shape::TextOrInteger, item) if item.is_integer() => field.value(&checked).err(),
-            (Shape::TextOrInteger, item) if item.is_str() => field.value(&text).err(),
+            (Shape::TextOrInteger, item) if item.is_integer() => field.value(&text).err(),
+            // Text is read as the config file reads text, so "0x61A80" in quotes is a mistake there
+            // as here.
+            (Shape::TextOrInteger, item) if item.is_str() => {
+                config::parse_compact_window(&text).err()
+            }
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
             (Shape::Boolean, item) if item.is_bool() => None,
             (Shape::Boolean, item) if item.is_str() => Some(format!(
@@ -307,13 +310,6 @@ impl Doc {
             set: true,
             error,
         }
-    }
-
-    /// The field's whole number as the config file reads it, so `0xA` is 10, or `None` when the
-    /// file leaves it out or sets something else.
-    pub fn integer(&self, field: Field) -> Option<i64> {
-        let (table, key) = field.path();
-        lookup(&self.0, table, key).and_then(Item::as_integer)
     }
 
     /// The field's value as the file writes it, a string in quotes, or `None` when the file leaves
@@ -516,21 +512,24 @@ fn lookup<'d>(doc: &'d DocumentMut, table: &str, key: &str) -> Option<&'d Item> 
     }
 }
 
-/// A number, or a list of whole numbers, written as plain decimals, as a field's check reads them,
-/// so 0x61A80 and 400_000 read 400000. `None` for any other value.
-fn by_value(item: &Item) -> Option<String> {
-    match item.as_value()? {
-        Value::Integer(number) => Some(number.value().to_string()),
-        Value::Float(number) => Some(number.value().to_string()),
-        Value::Array(list) => {
-            let numbers: Option<Vec<String>> = list
-                .iter()
-                .map(|value| value.as_integer().map(|number| number.to_string()))
-                .collect();
-            numbers.map(|numbers| format!("[{}]", numbers.join(", ")))
-        }
+/// A whole number in any form TOML writes one, so 0xA, 0o12, 0b1010 and 1_0 all read 10.
+fn toml_integer(text: &str) -> Option<i64> {
+    text.trim().parse::<Value>().ok()?.as_integer()
+}
+
+/// A whole number of zero or more, as typed or as TOML writes it.
+pub fn unsigned(text: &str) -> Option<u64> {
+    (text.trim().parse().ok())
+        .or_else(|| toml_integer(text).and_then(|number| u64::try_from(number).ok()))
+}
+
+/// A number, as typed or as TOML writes it, so 1_0.5 reads 10.5 and 0x50 reads 80.
+fn number(text: &str) -> Option<f64> {
+    (text.trim().parse().ok()).or_else(|| match text.trim().parse::<Value>().ok()? {
+        Value::Integer(number) => Some(*number.value() as f64),
+        Value::Float(number) => Some(*number.value()),
         _ => None,
-    }
+    })
 }
 
 /// A value as the editor shows it: a string's contents, or the TOML of anything else.
@@ -704,6 +703,36 @@ mod tests {
         // Shown as the file writes them.
         assert_eq!(doc.get(Field::BarWidth).text, "0xA");
         assert_eq!(doc.get(Field::Thresholds(Kind::Context)).text, "[0x32, 80]");
+        // The mistake in a list is the value that's wrong, not a hex one beside it.
+        let mixed = Doc::parse("thresholds.context = [0x32, 80.5]\n").unwrap();
+        let error = mixed.get(Field::Thresholds(Kind::Context)).error.unwrap();
+        assert!(error.contains("80.5") && !error.contains("0x32"), "{error}");
+        // Each field takes the forms TOML writes integers in, as typed too.
+        assert_eq!(Field::BarWidth.value("0xA").unwrap().as_integer(), Some(10));
+        assert_eq!(
+            Field::Padding.value(" 1_0 ").unwrap().as_integer(),
+            Some(10)
+        );
+        assert_eq!(
+            Field::ShowFrom(Kind::Cost)
+                .value("1_0.5")
+                .unwrap()
+                .as_float(),
+            Some(10.5)
+        );
+        assert!(
+            Field::Thresholds(Kind::Context)
+                .value("[0x32, 0o120]")
+                .is_ok()
+        );
+        assert_eq!(
+            Field::CompactWindow.value("0x61A80").unwrap().as_integer(),
+            Some(400_000)
+        );
+        // In quotes it's text, which the config file doesn't read as a number.
+        let quoted = Doc::parse("[context]\ncompact_window = \"0x61A80\"\n").unwrap();
+        assert!(config::parse(&quoted.text()).is_err());
+        assert!(quoted.get(Field::CompactWindow).error.is_some());
         // Checked by value, so a hex number out of range is still a mistake.
         let wide = Doc::parse("thresholds.context = [0x50, 0x32]\n[bar]\nwidth = 0x65\n").unwrap();
         assert!(wide.get(Field::BarWidth).error.unwrap().contains("101"));

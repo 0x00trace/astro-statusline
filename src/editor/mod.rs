@@ -233,6 +233,25 @@ struct Edit {
     placeholders: Option<usize>,
 }
 
+/// Whether a template ending in `before` is inside an open `[` group. A doubled bracket or brace
+/// is a literal one, and a placeholder's name is skipped.
+fn in_group(before: &[char]) -> bool {
+    let mut open = false;
+    let mut chars = before.iter().peekable();
+    while let Some(&c) = chars.next() {
+        match c {
+            '[' | ']' | '{' | '}' if chars.peek() == Some(&&c) => {
+                chars.next();
+            }
+            '[' => open = true,
+            ']' => open = false,
+            '{' => while chars.next().is_some_and(|&c| c != '}') {},
+            _ => {}
+        }
+    }
+    open
+}
+
 /// One line of text and a cursor, counted in characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Input {
@@ -258,6 +277,34 @@ impl Input {
             self.chars.insert(self.cursor, c);
             self.cursor += 1;
         }
+    }
+
+    /// Inserts `{name}` at the cursor, in a `[ ]` group unless the segment always has it or the
+    /// cursor is already inside one, so a missing value doesn't hide the whole segment. The space
+    /// before the cursor goes inside the group, so a missing value leaves none behind.
+    fn insert_placeholder(&mut self, name: &str, always: bool) {
+        let before = &self.chars[..self.cursor];
+        let bare = format!("{{{name}}}");
+        if always || in_group(before) {
+            return self.insert(&bare);
+        }
+        if before.is_empty() {
+            return self.insert(&format!("[{bare}]"));
+        }
+        let spaces = before
+            .iter()
+            .rev()
+            .take_while(|c| c.is_whitespace())
+            .count();
+        let gap: String = match spaces {
+            0 => " ".to_string(),
+            _ => self
+                .chars
+                .drain(self.cursor - spaces..self.cursor)
+                .collect(),
+        };
+        self.cursor -= spaces;
+        self.insert(&format!("[{gap}{bare}]"));
     }
 
     /// Handles an editing key, returning whether it was one.
@@ -664,7 +711,11 @@ impl App {
                 edit.placeholders = Some((i + 1).min(placeholders.len() - 1));
             }
             (Some(i), KeyCode::Enter) => {
-                edit.input.insert(&format!("{{{}}}", placeholders[i]));
+                let always = match edit.field {
+                    Field::Template(kind) => kind.always_has(placeholders[i]),
+                    _ => true,
+                };
+                edit.input.insert_placeholder(placeholders[i], always);
                 edit.placeholders = None;
             }
             (Some(_), KeyCode::Esc | KeyCode::Tab) => edit.placeholders = None,

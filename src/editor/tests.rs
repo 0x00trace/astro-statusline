@@ -152,7 +152,7 @@ fn inserts_a_placeholder_from_the_list() {
     ]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Context)).text,
-        "ctx {percent}{bar}"
+        "ctx {percent}[ {bar}]"
     );
 }
 
@@ -347,8 +347,8 @@ fn lists_the_worktree_and_repository_and_inserts_their_placeholders() {
     );
     // The second placeholder of each list.
     for (kind, inserted) in [
-        (Kind::Repo, "{owner}/{name}{owner}"),
-        (Kind::Worktree, "wt {name}{branch}"),
+        (Kind::Repo, "{owner}/{name}[ {owner}]"),
+        (Kind::Worktree, "wt {name}[ {branch}]"),
     ] {
         f.open(Section::Segment(kind)).press(&[
             KeyCode::Enter,
@@ -377,7 +377,7 @@ fn inserts_the_cost_s_lines_and_api_time() {
     f.press(&[KeyCode::Enter]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Cost)).text,
-        "{usd} {added} {removed} {api_time}"
+        "{usd}[ {added}][ {removed}][ {api_time}]"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }
@@ -400,7 +400,7 @@ fn lists_the_session_and_inserts_its_placeholders() {
     f.press(&[KeyCode::Enter]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Session)).text,
-        "{effort}[ {fast}] {name} {thinking} {output_style} {agent} {version}"
+        "{effort}[ {fast}][ {name}][ {thinking}][ {output_style}][ {agent}][ {version}]"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }
@@ -423,7 +423,7 @@ fn lists_the_prompt_cache_and_inserts_its_placeholders() {
     f.press(&[KeyCode::Enter]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Cache)).text,
-        "cache {state}[ {expires_in}] {ttl} {hit_ratio}"
+        "cache {state}[ {expires_in}][ {ttl}][ {hit_ratio}]"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }
@@ -463,7 +463,104 @@ fn lists_the_spend_limit_and_inserts_its_placeholders() {
     f.press(&[KeyCode::Enter]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::SpendLimit)).text,
-        "spend {percent} {spent} {limit} {period}"
+        "spend {percent}[ {spent}][ {limit}][ {period}]"
+    );
+    assert!(config::parse(&f.app.doc.text()).is_ok());
+}
+
+#[test]
+fn inserts_a_placeholder_that_can_be_missing_in_brackets() {
+    let mut f = Fixture::new(Some("lines = [[\"pr\"]]\n"));
+    // {number}, {review_state}, {kind}, {url}.
+    f.open(Section::Segment(Kind::Pr)).press(&[
+        KeyCode::Enter,
+        KeyCode::Tab,
+        KeyCode::Down,
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Enter,
+    ]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Pr)).text,
+        "PR #{number}[ {review_state}][ {kind}]"
+    );
+    // A GitHub pull request has no kind, and the segment still shows without it.
+    let config = config::parse(&f.app.doc.text()).unwrap();
+    let scenario = preview::Scenario {
+        name: "A GitHub pull request",
+        session: r#"{"pr": {"number": 12, "review_state": "pending"}}"#,
+        branch: None,
+    };
+    let lines = preview::lines(&config, &scenario, 100);
+    assert!(
+        lines.iter().any(|line| line.contains("PR #12 pending")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn moves_the_space_before_a_placeholder_into_its_brackets() {
+    let mut f = Fixture::new(None);
+    // {usd}, {rate}, {graph}, {added}.
+    f.open(Section::Segment(Kind::Cost))
+        .press(&[KeyCode::Enter])
+        .typing(" ")
+        .press(&[KeyCode::Tab, KeyCode::Down, KeyCode::Down, KeyCode::Down])
+        .press(&[KeyCode::Enter, KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Cost)).text,
+        "{usd}[ {added}]"
+    );
+    // At the start, there's no space to put in.
+    f.open(Section::Segment(Kind::Cost)).press(&[
+        KeyCode::Enter,
+        KeyCode::Home,
+        KeyCode::Tab,
+        KeyCode::Down,
+        KeyCode::Enter,
+        KeyCode::Enter,
+    ]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Cost)).text,
+        "[{rate}]{usd}[ {added}]"
+    );
+}
+
+#[test]
+fn inserts_a_placeholder_the_segment_always_has_bare() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Segment(Kind::Model))
+        .press(&[KeyCode::Enter])
+        .typing(" ")
+        .press(&[KeyCode::Tab, KeyCode::Enter, KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Model)).text,
+        "{name} {name}"
+    );
+}
+
+#[test]
+fn inserts_a_placeholder_bare_inside_an_open_group() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Segment(Kind::Pr))
+        .press(&[KeyCode::Enter])
+        .typing(" [")
+        .press(&[KeyCode::Tab, KeyCode::Down, KeyCode::Down, KeyCode::Enter])
+        .typing("]")
+        .press(&[KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Pr)).text,
+        "PR #{number}[ {review_state}] [{kind}]"
+    );
+    // A doubled bracket is a literal one, not a group.
+    f.open(Section::Segment(Kind::Pr))
+        .press(&[KeyCode::Enter])
+        .typing(" [[")
+        .press(&[KeyCode::Tab, KeyCode::Down, KeyCode::Down, KeyCode::Enter])
+        .press(&[KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Pr)).text,
+        "PR #{number}[ {review_state}] [{kind}] [[[ {kind}]"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }
@@ -484,7 +581,7 @@ fn lists_the_pull_request_and_inserts_its_placeholders() {
     ]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Pr)).text,
-        "PR #{number}[ {review_state}]{kind}"
+        "PR #{number}[ {review_state}][ {kind}]"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }

@@ -67,7 +67,9 @@ Claude Code would show it, by the same code. The preview changes as you type, be
   graphs, and predictions). The preview shows the one you're on, and Enter replaces the config with
   it. Nothing is written until you save.
 - **Settings**: pick a group on the left and press Enter to edit a key on the right. A template lists
-  its placeholders, and Tab inserts one. A value with a mistake shows what's wrong and isn't kept until
+  its placeholders, and Tab inserts one: in a `[ ]` group when Claude Code can leave its value out,
+  so the segment still shows without it, or bare when the segment always has it or the cursor is
+  already in a group. A value with a mistake shows what's wrong and isn't kept until
   it's fixed. A style opens a picker: arrow keys choose from the 256 colors, `b` `d` `i` `u` turn
   attributes on and off, `x` clears the color, and `t` types any style, such as `#ff8700`. `r` takes a
   key out of the file, back to its default.

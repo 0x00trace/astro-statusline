@@ -36,6 +36,7 @@ pub enum Kind {
     Context,
     FiveHour,
     SevenDay,
+    SpendLimit,
     Cost,
     Cache,
     Vim,
@@ -87,8 +88,23 @@ const RATE_LIMIT: &[&str] = &[
     "delta",
 ];
 
+/// The spend limit's placeholders: the rate limits', and its dollars and period.
+const SPEND_LIMIT: &[&str] = &[
+    "percent",
+    "bar",
+    "graph",
+    "resets_in",
+    "projected",
+    "eta",
+    "target",
+    "delta",
+    "spent",
+    "limit",
+    "period",
+];
+
 /// Every segment, in the default display order, each at its `Kind`'s place.
-pub const SPECS: [Spec; 13] = [
+pub const SPECS: [Spec; 14] = [
     Spec {
         kind: Kind::Model,
         name: "model",
@@ -233,6 +249,20 @@ pub const SPECS: [Spec; 13] = [
         template: "7d {percent}",
         measure: Measure::Percent,
         shown: true,
+    },
+    Spec {
+        kind: Kind::SpendLimit,
+        name: "spend_limit",
+        label: "Spend limit",
+        placeholders: SPEND_LIMIT,
+        history: &["graph"],
+        // Between the pull request and the 5-hour limit: past it, the gateway stops the session.
+        priority: 57,
+        style: "usage",
+        template: "spend {percent}",
+        measure: Measure::Percent,
+        // Claude Code sends it only behind a gateway with a spend limit.
+        shown: false,
     },
     Spec {
         kind: Kind::Cost,
@@ -611,22 +641,55 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             let limit = session.rate_limits.as_ref()?.five_hour.as_ref()?;
             rate_limit(
                 limit,
-                predict::FIVE_HOURS,
+                Some(predict::FIVE_HOURS),
                 |s| s.five_hour,
                 template,
                 kind,
                 env,
+                |_| None,
             )?
         }
         Kind::SevenDay => {
             let limit = session.rate_limits.as_ref()?.seven_day.as_ref()?;
             rate_limit(
                 limit,
-                predict::SEVEN_DAYS,
+                Some(predict::SEVEN_DAYS),
                 |s| s.seven_day,
                 template,
                 kind,
                 env,
+                |_| None,
+            )?
+        }
+        Kind::SpendLimit => {
+            let spend = session.rate_limits.as_ref()?.spend_limit.as_ref()?;
+            let limit = RateLimit {
+                used_percentage: spend.used_percentage,
+                resets_at: spend.resets_at,
+            };
+            // The period gives the window's length, and can be absent.
+            let window = spend
+                .period
+                .as_deref()
+                .zip(spend.resets_at)
+                .and_then(|(period, resets_at)| predict::period_length(period, resets_at));
+            let dollars = |usd: Option<f64>| {
+                usd.filter(|usd| usd.is_finite())
+                    .map(|usd| format!("${usd:.2}"))
+            };
+            rate_limit(
+                &limit,
+                window,
+                |s| s.spend_limit,
+                template,
+                kind,
+                env,
+                |key| match key {
+                    "spent" => dollars(spend.used_usd),
+                    "limit" => dollars(spend.limit_usd),
+                    "period" => spend.period.clone(),
+                    _ => None,
+                },
             )?
         }
         Kind::Cost => {
@@ -795,14 +858,16 @@ fn lossy(text: &OsStr) -> String {
 }
 
 /// The rate limit `kind` over a `window` seconds long, whose history `value` picks out of each
-/// sample.
+/// sample, and whose placeholders beyond the rate limits' `extra` fills. Without the window's
+/// length, the predictions are missing, and `{resets_in}` counts down however far off the reset is.
 fn rate_limit<'a>(
     limit: &RateLimit,
-    window: f64,
+    window: Option<f64>,
     value: fn(&Sample) -> Option<f64>,
     template: &'a Template,
     kind: Kind,
     env: &Env<'a>,
+    extra: impl Fn(&str) -> Option<String>,
 ) -> Option<(Pieces<'a>, Option<&'a Style>)> {
     let config = env.config;
     let used = limit.used_percentage?;
@@ -811,15 +876,19 @@ fn rate_limit<'a>(
     }
     let thresholds = config.thresholds.get(kind)?;
     let now_and_reset = env.now.zip(limit.resets_at);
+    let windowed = window.zip(now_and_reset);
     let pace =
-        now_and_reset.and_then(|(now, resets_at)| predict::pace(used, resets_at, now, window));
-    let target = now_and_reset.and_then(|(now, resets_at)| predict::target(resets_at, now, window));
+        windowed.and_then(|(window, (now, resets_at))| predict::pace(used, resets_at, now, window));
+    let target =
+        windowed.and_then(|(window, (now, resets_at))| predict::target(resets_at, now, window));
     let text = template.render(|key| match key {
         "percent" => Some(percent(used)),
         "bar" => graph::bar(used, target, &env.config.bar),
         "graph" => graph(env, value, Scale::Percent),
         "resets_in" => now_and_reset
-            .and_then(|(now, resets_at)| predict::resets_in(resets_at, now, window))
+            .and_then(|(now, resets_at)| {
+                predict::resets_in(resets_at, now, window.unwrap_or(f64::INFINITY))
+            })
             .map(seconds),
         "projected" => pace.map(|pace| match pace.projected {
             p if p > 999.0 => ">999%".to_string(),
@@ -829,7 +898,7 @@ fn rate_limit<'a>(
         "eta" => pace.and_then(|pace| pace.eta).map(seconds),
         "target" => target.map(percent),
         "delta" => target.map(|target| delta(used, target)),
-        _ => None,
+        key => extra(key),
     })?;
     Some((text, Some(usage_style(used, &config.colors, thresholds))))
 }
@@ -922,7 +991,14 @@ mod tests {
         },
         "rate_limits": {
             "five_hour": {"used_percentage": 23.5, "resets_at": 1738425600},
-            "seven_day": {"used_percentage": 41.2, "resets_at": 1738857600}
+            "seven_day": {"used_percentage": 41.2, "resets_at": 1738857600},
+            "spend_limit": {
+                "used_percentage": 62.8,
+                "resets_at": 1739577600,
+                "used_usd": 314.12,
+                "limit_usd": 500,
+                "period": "monthly"
+            }
         },
         "cost": {
             "total_cost_usd": 0.01234,
@@ -1606,6 +1682,77 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_spend_limit() {
+        let text = |template, input: &str| text_with(Kind::SpendLimit, template, input);
+        let spend = crate::config::parse("segments = [\"spend_limit\"]").unwrap();
+        let segments = draw(FULL, &spend);
+        assert_eq!(segments[0].text(), "spend 63%");
+        // 63% is past the medium threshold, 50.
+        assert_eq!(segments[0].style(), style("yellow"));
+        assert_eq!(
+            text("{spent} of {limit} {period}", FULL).as_deref(),
+            Some("$314.12 of $500.00 monthly")
+        );
+        // A month from 2025-01-15 to the reset on 2025-02-15, with 13 days 9 hours left and 62.8%
+        // spent: 57% of it gone, and 110% by the reset, which comes in 10 days 10 hours.
+        assert_eq!(
+            text("{resets_in} {target} {delta} {projected} {eta}", FULL).as_deref(),
+            Some("13d9h 57% +6% 110% 10d10h")
+        );
+        // The marker at 57%, where an even pace would be.
+        assert_eq!(text("{bar}", FULL).as_deref(), Some("█████┃░░░░"));
+        // Past the limit.
+        let over = FULL.replace("62.8", "105");
+        let segments = draw(&over, &spend);
+        assert_eq!(segments[0].text(), "spend 105%");
+        assert_eq!(segments[0].style(), style("red"));
+        // Without the dollars or the period, what's in brackets goes and the percentage stays, and
+        // so do the reset and the bar, but not the predictions, which need the period's length.
+        let bare = r#"{"rate_limits": {"spend_limit": {"used_percentage": 62.8,
+            "resets_at": 1739577600}}}"#;
+        let template = "spend {percent}[ {spent} of {limit}][ {period}][ resets {resets_in}]";
+        assert_eq!(
+            text(template, bare).as_deref(),
+            Some("spend 63% resets 13d9h")
+        );
+        for missing in [
+            "{spent}",
+            "{limit}",
+            "{period}",
+            "{projected}",
+            "{eta}",
+            "{target}",
+        ] {
+            assert_eq!(text(missing, bare), None, "{missing}");
+        }
+        let unknown = FULL.replace("monthly", "yearly");
+        assert_eq!(text("{target}", &unknown), None);
+        assert_eq!(text("{period}", &unknown).as_deref(), Some("yearly"));
+        // A weekly period counts over seven days.
+        let weekly = FULL
+            .replace("monthly", "weekly")
+            .replace("1739577600", "1738857600");
+        assert_eq!(
+            text("{target}", &weekly),
+            text_with(Kind::SevenDay, "{target}", FULL)
+        );
+        // [show_from] and [thresholds] take it.
+        let config = crate::config::parse(
+            "segments = [\"spend_limit\"]\nshow_from.spend_limit = 70\nthresholds.spend_limit = [60, 90]",
+        )
+        .unwrap();
+        assert!(draw(FULL, &config).is_empty());
+        let config =
+            crate::config::parse("segments = [\"spend_limit\"]\nthresholds.spend_limit = [60, 90]")
+                .unwrap();
+        assert_eq!(draw(FULL, &config)[0].style(), style("yellow"));
+        let config =
+            crate::config::parse("segments = [\"spend_limit\"]\nthresholds.spend_limit = [70, 90]")
+                .unwrap();
+        assert_eq!(draw(FULL, &config)[0].style(), style("green"));
+    }
+
+    #[test]
     fn leaves_out_segments_without_data() {
         assert!(texts("{}").is_empty());
         assert_eq!(texts(r#"{"cwd": "/"}"#), Vec::<String>::new());
@@ -1617,6 +1764,22 @@ mod tests {
         }"#;
         assert_eq!(texts(early), ["7d 3%"]);
         let extras = crate::config::parse("segments = [\"repo\", \"worktree\", \"pr\"]").unwrap();
+        // Without the spend limit, the other rate limits draw as before.
+        let limits =
+            crate::config::parse("segments = [\"five_hour\", \"seven_day\", \"spend_limit\"]")
+                .unwrap();
+        let without = FULL.replace("\"spend_limit\"", "\"spend_limit_\"");
+        let shown: Vec<String> = draw(&without, &limits).iter().map(|s| s.text()).collect();
+        assert_eq!(shown, ["5h 24%", "7d 41%"]);
+        let spend = crate::config::parse("segments = [\"spend_limit\"]").unwrap();
+        for input in [
+            "{}",
+            r#"{"rate_limits": {"spend_limit": null}}"#,
+            r#"{"rate_limits": {"spend_limit": {"used_usd": 3, "limit_usd": 5, "period": "daily"}}}"#,
+            r#"{"rate_limits": {"spend_limit": {"used_percentage": "62"}}}"#,
+        ] {
+            assert!(draw(input, &spend).is_empty(), "{input}");
+        }
         let vim = crate::config::parse("segments = [\"vim\"]").unwrap();
         for input in [
             "{}",

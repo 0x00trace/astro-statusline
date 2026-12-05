@@ -446,6 +446,29 @@ fn lists_the_vim_mode_and_inserts_its_placeholder() {
 }
 
 #[test]
+fn lists_the_spend_limit_and_inserts_its_placeholders() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Layout);
+    let screen = f.screen(110, 30);
+    assert!(screen.contains("    Spend limit"), "{screen}");
+    // {spent}, {limit} and {period} follow the rate limits' eight placeholders.
+    f.open(Section::Segment(Kind::SpendLimit))
+        .press(&[KeyCode::Enter]);
+    for downs in [8, 9, 10] {
+        f.typing(" ")
+            .press(&[KeyCode::Tab])
+            .press(&vec![KeyCode::Down; downs])
+            .press(&[KeyCode::Enter]);
+    }
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::SpendLimit)).text,
+        "spend {percent} {spent} {limit} {period}"
+    );
+    assert!(config::parse(&f.app.doc.text()).is_ok());
+}
+
+#[test]
 fn lists_the_pull_request_and_inserts_its_placeholders() {
     let mut f = Fixture::new(None);
     f.open(Section::Layout);
@@ -946,9 +969,9 @@ fn reorders_what_drops_first() {
     f.open(Section::DropOrder);
     let screen = f.screen(100, 30);
     assert!(screen.contains("1. Cost  drops first"), "{screen}");
-    assert!(screen.contains("13. Context  drops last"), "{screen}");
-    // Directory is tenth; move it to the top.
-    f.press(&[KeyCode::Down; 9]).typing("KKKKKKKKK");
+    assert!(screen.contains("14. Context  drops last"), "{screen}");
+    // Directory is eleventh; move it to the top.
+    f.press(&[KeyCode::Down; 10]).typing("KKKKKKKKKK");
     assert_eq!(f.app.cursor, 0);
     assert_eq!(
         f.app.doc.text(),
@@ -1221,6 +1244,8 @@ fn draws_the_preview_for_each_session_and_width() {
     f.typing("]");
     assert!(f.screen(110, 30).contains("Fresh session"));
     f.typing("[[");
+    assert!(f.screen(110, 30).contains("Behind a gateway"));
+    f.typing("[");
     assert!(f.screen(110, 30).contains("Outside git"));
     for _ in 0..60 {
         f.typing("<");

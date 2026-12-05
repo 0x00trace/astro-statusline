@@ -24,15 +24,16 @@ use crate::template::Template;
 pub const DEFAULTS: &str = r##"# The segments to show, left to right. Leave one out to hide it. five_hour, the 5-hour limit,
 # is left out while Claude Code doesn't send one; add it to show it again. repo, the repository,
 # worktree, pr, the open pull request, session, the effort and other session details, cache, the
-# prompt cache, and vim, the vim mode, are left out too; add them to show them.
+# prompt cache, vim, the vim mode, and spend_limit, a Claude apps gateway's spend limit, are left
+# out too; add them to show them.
 segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 # Or several rows, top to bottom, instead of segments:
 # lines = [["model", "directory", "branch"], ["context", "seven_day", "cost"]]
 # "fill" in a row pushes the segments after it to the right edge.
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
-# order: cost, cache, repo, session, seven_day, pr, five_hour, worktree, branch, directory, vim,
-# model, and context last.
+# order: cost, cache, repo, session, seven_day, pr, spend_limit, five_hour, worktree, branch,
+# directory, vim, model, and context last.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -54,6 +55,7 @@ pr = "bright_cyan"
 context = "usage"
 five_hour = "usage"
 seven_day = "usage"
+spend_limit = "usage"
 cost = "dim"
 cache = "bright_green"
 vim = "bold"
@@ -68,9 +70,11 @@ usage_high = "red"
 context = [50, 80]
 five_hour = [50, 80]
 seven_day = [50, 80]
+spend_limit = [50, 80]
 
-# Show a segment only from this value up: a percent for context, five_hour, and seven_day, and
-# dollars for cost, such as seven_day = 50 or cost = 1.0. A segment not named here always shows.
+# Show a segment only from this value up: a percent for context, five_hour, seven_day, and
+# spend_limit, and dollars for cost, such as seven_day = 50 or cost = 1.0. A segment not named here
+# always shows.
 [show_from]
 
 # The most columns a segment may take, cut short with … beyond, such as branch = 20. A segment
@@ -90,6 +94,7 @@ pr = "PR #{number}[ {review_state}]"
 context = "ctx {percent}"
 five_hour = "5h {percent}"
 seven_day = "7d {percent}"
+spend_limit = "spend {percent}"
 cost = "{usd}"
 cache = "cache {state}[ {expires_in}]"
 vim = "{mode}"
@@ -1249,16 +1254,16 @@ mod tests {
         assert_eq!(
             default.drop_sequence(),
             [
-                Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree, Branch, Directory,
-                Vim, Model, Context
+                Cost, Cache, Repo, Session, SevenDay, Pr, SpendLimit, FiveHour, Worktree, Branch,
+                Directory, Vim, Model, Context
             ]
         );
         let config = parse("drop_order = [\"context\", \"branch\"]").unwrap();
         assert_eq!(
             config.drop_sequence(),
             [
-                Context, Branch, Cost, Cache, Repo, Session, SevenDay, Pr, FiveHour, Worktree,
-                Directory, Vim, Model
+                Context, Branch, Cost, Cache, Repo, Session, SevenDay, Pr, SpendLimit, FiveHour,
+                Worktree, Directory, Vim, Model
             ]
         );
         assert!(config.priority(Context) < config.priority(Branch));
@@ -1556,7 +1561,10 @@ mod tests {
                 "segments = [\"git\"]",
                 "expected one of `model`, `session`, `directory`",
             ),
-            ("segments = [\"git\"]", "`cost`, `cache`, `vim`, `fill`"),
+            (
+                "segments = [\"git\"]",
+                "`seven_day`, `spend_limit`, `cost`, `cache`, `vim`, `fill`",
+            ),
             ("drop_order = [\"fill\"]", "unknown variant `fill`"),
             ("max_width.git = 5", "unknown field `git`"),
             ("max_width.branch = 0", "max_width 0 isn't from 1 to 500"),

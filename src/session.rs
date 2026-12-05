@@ -22,7 +22,8 @@ pub struct Session {
     pub workspace: Option<Workspace>,
     #[serde(default, deserialize_with = "lenient")]
     pub context_window: Option<ContextWindow>,
-    /// Present only for claude.ai subscribers, after the session's first API response.
+    /// Present for claude.ai subscribers, and behind a gateway with a spend limit, after the
+    /// session's first API response.
     #[serde(default, deserialize_with = "lenient")]
     pub rate_limits: Option<RateLimits>,
     #[serde(default, deserialize_with = "lenient")]
@@ -197,6 +198,28 @@ pub struct RateLimits {
     pub five_hour: Option<RateLimit>,
     #[serde(default, deserialize_with = "lenient")]
     pub seven_day: Option<RateLimit>,
+    /// A Claude apps gateway's spend limit. Present only behind a gateway with one.
+    #[serde(default, deserialize_with = "lenient")]
+    pub spend_limit: Option<SpendLimit>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SpendLimit {
+    /// Share of the limit spent. Above 100 once the limit is passed.
+    #[serde(default, deserialize_with = "lenient")]
+    pub used_percentage: Option<f64>,
+    /// When the period resets, in seconds since the Unix epoch.
+    #[serde(default, deserialize_with = "lenient")]
+    pub resets_at: Option<f64>,
+    /// Dollars spent and the limit, read from the gateway about every five minutes. Either can be
+    /// absent while the rest is there.
+    #[serde(default, deserialize_with = "lenient")]
+    pub used_usd: Option<f64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub limit_usd: Option<f64>,
+    /// `daily`, `weekly`, or `monthly`. Can be absent while the rest is there.
+    #[serde(default, deserialize_with = "lenient")]
+    pub period: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -451,6 +474,27 @@ mod tests {
                 .mode
                 .is_none()
         );
+    }
+
+    #[test]
+    fn reads_the_spend_limit() {
+        let session = Session::parse(
+            br#"{"rate_limits": {"spend_limit": {"used_percentage": 105, "resets_at": 1739577600,
+                "used_usd": 314.12, "limit_usd": 500, "period": "monthly"}}}"#,
+        );
+        let spend = session.rate_limits.unwrap().spend_limit.unwrap();
+        assert_eq!(spend.used_percentage, Some(105.0));
+        assert_eq!(spend.resets_at, Some(1_739_577_600.0));
+        assert_eq!(spend.used_usd, Some(314.12));
+        assert_eq!(spend.limit_usd, Some(500.0));
+        assert_eq!(spend.period.as_deref(), Some("monthly"));
+        let odd = Session::parse(
+            br#"{"rate_limits": {"spend_limit": {"used_percentage": "62", "used_usd": null,
+                "period": 30}}}"#,
+        );
+        let spend = odd.rate_limits.unwrap().spend_limit.unwrap();
+        assert!(spend.used_percentage.is_none() && spend.used_usd.is_none());
+        assert!(spend.period.is_none());
     }
 
     #[test]

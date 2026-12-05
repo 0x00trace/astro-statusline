@@ -641,14 +641,16 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
         Kind::Cache => {
             let cache = session.prompt_cache.as_ref()?;
             // Seconds until the prefix goes cold, while it's warm. Claude Code runs the status line
-            // again at `expires_at`, so the cache reads cold on time.
+            // again at `expires_at`, so the cache reads cold on time. The clock is in whole seconds
+            // and that run can come within the second before `expires_at`, so the last second
+            // counts as cold.
             let left = env
                 .now
                 .zip(cache.expires_at)
                 .map(|(now, expires_at)| expires_at - now as f64);
             let warm = cache
                 .warm
-                .map(|warm| warm && !left.is_some_and(|left| left <= 0.0));
+                .map(|warm| warm && !left.is_some_and(|left| left < 1.0));
             let text = template.render(|key| match key {
                 "state" => warm.map(|warm| if warm { "warm" } else { "cold" }.to_string()),
                 "expires_in" => left
@@ -1517,6 +1519,27 @@ mod tests {
         assert_eq!(
             text("{state}[ {expires_in}]", &passed).as_deref(),
             Some("cold")
+        );
+        // In its last second it's cold too: the clock is in whole seconds, and Claude Code's run at
+        // expires_at can come within the second before it.
+        for left in ["0.5", "0.999"] {
+            let last_second = FULL.replace("1738422240", &format!("{NOW}.{}", &left[2..]));
+            assert_eq!(
+                text("{state}[ {expires_in}]", &last_second).as_deref(),
+                Some("cold"),
+                "{left}"
+            );
+        }
+        let one_second = FULL.replace("1738422240", &(NOW + 1).to_string());
+        assert_eq!(
+            text("{state}[ {expires_in}]", &one_second).as_deref(),
+            Some("warm <1m")
+        );
+        // An empty TTL counts as none.
+        let empty_ttl = r#"{"prompt_cache": {"warm": true, "ttl": ""}}"#;
+        assert_eq!(
+            text("cache {state}[ ({ttl})]", empty_ttl).as_deref(),
+            Some("cache warm")
         );
         // Warm without an expiry is warm with no countdown.
         let no_expiry = r#"{"prompt_cache": {"warm": true, "expires_at": null}}"#;

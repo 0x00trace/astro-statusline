@@ -58,6 +58,20 @@ enum Shape {
     Boolean,
 }
 
+impl Shape {
+    /// What a value of this shape is, as a mistake's message asks for it.
+    fn wanted(self) -> &'static str {
+        match self {
+            Shape::Text => "text in quotes",
+            Shape::Integer => "a whole number",
+            Shape::Number => "a number",
+            Shape::List => "a list such as [50, 80]",
+            Shape::TextOrInteger => "text or a whole number",
+            Shape::Boolean => "true or false",
+        }
+    }
+}
+
 impl Field {
     /// The table and key the field is written to. An empty table is the top of the file.
     pub fn path(self) -> (&'static str, &'static str) {
@@ -240,6 +254,25 @@ impl Doc {
                 error: None,
             };
         };
+        if item.is_table_like() || item.is_array_of_tables() {
+            // A table's contents aren't the value, so they aren't shown as if they were.
+            let name = match table {
+                "" => key.to_string(),
+                table => format!("{table}.{key}"),
+            };
+            let what = match item.is_array_of_tables() {
+                true => "a list of tables",
+                false => "a table",
+            };
+            return Shown {
+                text: String::new(),
+                set: true,
+                error: Some(format!(
+                    "{name} is {what}; write {}",
+                    field.shape().wanted()
+                )),
+            };
+        }
         let text = text_of(item);
         let error = match (field.shape(), item) {
             (Shape::Integer, item) if item.is_integer() => field.value(&text).err(),
@@ -611,6 +644,57 @@ mod tests {
         assert!(error(Field::BarFull).contains("isn't one column wide"));
         assert!(error(Field::Template(Kind::Cost)).contains("unknown placeholder {percent}"));
         assert!(error(Field::GraphWidth).contains("isn't from 1 to 64"));
+    }
+
+    #[test]
+    fn says_a_key_given_a_table_is_a_table() {
+        for text in [
+            "padding.a = 1\n",
+            "[padding]\na = 1\n",
+            "padding = { a = 1 }\n",
+        ] {
+            let shown = doc(text).get(Field::Padding);
+            assert_eq!(
+                shown.error.as_deref(),
+                Some("padding is a table; write a whole number"),
+                "{text}"
+            );
+            // Not the table's contents, as if they were the value.
+            assert_eq!(shown.text, "", "{text}");
+            assert!(shown.set, "{text}");
+            // A value typed in its place replaces the table.
+            let mut fixed = doc(text);
+            fixed.put(Field::Padding, "2").unwrap();
+            assert_eq!(fixed.get(Field::Padding).error, None, "{text}");
+            assert_eq!(config::parse(&fixed.text()).unwrap().padding, 2, "{text}");
+        }
+        // Each says what to write instead.
+        let doc = doc(
+            "[bar.full]\nx = 1\n[thresholds.context]\nx = 1\n[show_from.cost]\nx = 1\n\
+             [links]\nx = 1\n[context.compact_window]\nx = 1\n[[format.separator]]\nx = 1\n",
+        );
+        let error = |field| doc.get(field).error.unwrap();
+        assert_eq!(
+            error(Field::BarFull),
+            "bar.full is a table; write text in quotes"
+        );
+        assert_eq!(
+            error(Field::Thresholds(Kind::Context)),
+            "thresholds.context is a table; write a list such as [50, 80]"
+        );
+        assert_eq!(
+            error(Field::ShowFrom(Kind::Cost)),
+            "show_from.cost is a table; write a number"
+        );
+        assert_eq!(error(Field::Links), "links is a table; write true or false");
+        assert_eq!(
+            error(Field::CompactWindow),
+            "context.compact_window is a table; write text or a whole number"
+        );
+        assert_eq!(
+            error(Field::Separator(0)),
+            "format.separator is a list of tables; write text in quotes"
+        );
     }
 
     #[test]

@@ -34,7 +34,8 @@ const MID_SESSION: &str = r#"{
         "seven_day": {"used_percentage": 18, "resets_at": 1800345600}
     },
     "cost": {"total_cost_usd": 1.23, "total_duration_ms": 3600000, "total_api_duration_ms": 840000, "total_lines_added": 156, "total_lines_removed": 23},
-    "prompt_cache": {"warm": true, "expires_at": 1800000240, "ttl": "5m", "hit_ratio": 0.91}
+    "prompt_cache": {"warm": true, "expires_at": 1800000240, "ttl": "5m", "hit_ratio": 0.91},
+    "vim": {"mode": "INSERT"}
 }"#;
 
 const FRESH: &str = r#"{
@@ -325,6 +326,16 @@ mod tests {
             line(5)
         );
         assert!(!line(6).contains("main"));
+    }
+
+    #[test]
+    fn draws_the_vim_mode_where_a_session_has_it() {
+        let config = config::parse("segments = [\"vim\"]").unwrap();
+        let line =
+            |index: usize| plain(&to_line(&lines(&config, &SCENARIOS[index], 200).join("\n")));
+        assert_eq!(line(0), "INSERT");
+        // Vim mode is off in the rest.
+        assert_eq!(line(2), "");
     }
 
     #[test]

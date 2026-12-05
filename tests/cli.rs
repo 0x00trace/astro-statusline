@@ -186,6 +186,24 @@ fn shows_the_session_details_only_while_claude_code_sends_them() {
     assert_eq!(out.stderr, "");
 }
 
+#[test]
+fn shows_the_vim_mode_only_while_vim_mode_is_on() {
+    let config = "segments = [\"model\", \"vim\"]";
+    let draw = |input: &[u8]| run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    for input in [
+        &br#"{"model": {"display_name": "Opus"}}"#[..],
+        br#"{"model": {"display_name": "Opus"}, "vim": null}"#,
+        br#"{"model": {"display_name": "Opus"}, "vim": {"mode": null}}"#,
+    ] {
+        let out = draw(input);
+        assert_eq!(out.stdout, "Opus\n");
+        assert_eq!(out.stderr, "");
+    }
+    let out = draw(br#"{"model": {"display_name": "Opus"}, "vim": {"mode": "NORMAL"}}"#);
+    assert_eq!(out.stdout, "Opus │ NORMAL\n");
+    assert_eq!(out.stderr, "");
+}
+
 /// A session with something to link in each segment that links.
 const LINKABLE: &[u8] = br#"{"model": {"display_name": "Opus"},
     "workspace": {"current_dir": "/home/me/my proj",

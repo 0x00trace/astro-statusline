@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::config::{self, Config, Thresholds};
-use crate::segments::{Item, Kind};
+use crate::segments::{Item, Kind, Measure, SPECS};
 use crate::style::{Color, Ink, Style};
 use doc::{Doc, Field};
 use presets::{PRESETS, Preset};
@@ -87,23 +87,36 @@ enum Section {
     ClaudeCode,
 }
 
-const SECTIONS: [Section; 15] = [
-    Section::Presets,
-    Section::Layout,
-    Section::DropOrder,
-    Section::Segment(Kind::Model),
-    Section::Segment(Kind::Directory),
-    Section::Segment(Kind::Branch),
-    Section::Segment(Kind::Context),
-    Section::Segment(Kind::FiveHour),
-    Section::Segment(Kind::SevenDay),
-    Section::Segment(Kind::Cost),
+/// The sections before the segments' and after them.
+const FIRST_SECTIONS: [Section; 3] = [Section::Presets, Section::Layout, Section::DropOrder];
+const LAST_SECTIONS: [Section; 5] = [
     Section::Separator,
     Section::UsageColors,
     Section::Bar,
     Section::Graph,
     Section::ClaudeCode,
 ];
+
+/// Every section, with one for each segment in `SPECS` order.
+const SECTIONS: [Section; FIRST_SECTIONS.len() + SPECS.len() + LAST_SECTIONS.len()] = {
+    let mut sections = [Section::Presets; FIRST_SECTIONS.len() + SPECS.len() + LAST_SECTIONS.len()];
+    let mut i = 0;
+    while i < FIRST_SECTIONS.len() {
+        sections[i] = FIRST_SECTIONS[i];
+        i += 1;
+    }
+    let mut i = 0;
+    while i < SPECS.len() {
+        sections[FIRST_SECTIONS.len() + i] = Section::Segment(SPECS[i].kind);
+        i += 1;
+    }
+    let mut i = 0;
+    while i < LAST_SECTIONS.len() {
+        sections[FIRST_SECTIONS.len() + SPECS.len() + i] = LAST_SECTIONS[i];
+        i += 1;
+    }
+    sections
+};
 
 impl Section {
     /// The line of the right-hand pane the section's first field is on. Claude Code's first line
@@ -121,7 +134,7 @@ impl Section {
                 if Thresholds::default().get(kind).is_some() {
                     fields.push(Field::Thresholds(kind));
                 }
-                if !matches!(kind, Kind::Model | Kind::Directory | Kind::Branch) {
+                if kind.spec().measure != Measure::Text {
                     fields.push(Field::ShowFrom(kind));
                 }
                 if kind == Kind::Directory {

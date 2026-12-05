@@ -84,6 +84,18 @@ impl Fixture {
 }
 
 #[test]
+fn has_a_section_for_each_segment_in_order() {
+    let segments: Vec<Kind> = SECTIONS
+        .iter()
+        .filter_map(|section| match section {
+            Section::Segment(kind) => Some(*kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(segments, Kind::ALL);
+}
+
+#[test]
 fn edits_a_template_and_saves_a_new_file() {
     let mut f = Fixture::new(None);
     f.open(Section::Segment(Kind::Model))
@@ -788,7 +800,7 @@ fn sets_a_segment_s_thresholds() {
     f.typing("30, 40").press(&[KeyCode::Enter]);
     assert_eq!(f.app.doc.text(), "[thresholds]\ncontext = [30, 40]\n");
     let config = f.app.preview_config().unwrap();
-    assert_eq!(config.thresholds.context, [30, 40]);
+    assert_eq!(config.thresholds.get(Kind::Context), Some([30, 40]));
     // The 5-hour limit has its own, and the cost has none.
     f.open(Section::Segment(Kind::FiveHour));
     assert!(f.screen(110, 30).contains("Medium, high  [50, 80]"));

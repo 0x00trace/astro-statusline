@@ -66,6 +66,9 @@ context = "black on usage"
 five_hour = "black on usage"
 seven_day = "black on usage"
 cost = "white on 238"
+# For repo and worktree, if you add them to lines.
+repo = "black on bright_blue"
+worktree = "black on bright_magenta"
 separator = "powerline"
 
 [format]
@@ -79,6 +82,9 @@ context = " ctx {percent:bold black} "
 five_hour = " 5h {percent:bold black} "
 seven_day = " 7d {percent:bold black} "
 cost = " {usd} "
+# For repo and worktree, if you add them to lines.
+repo = " {owner}/{name} "
+worktree = " wt {name} "
 "##;
 
 const DASHBOARD: &str = r##"# astro-statusline: the Dashboard preset. Two rows, with bars, graphs, and predictions.

@@ -27,7 +27,9 @@ use crate::units;
 pub enum Kind {
     Model,
     Directory,
+    Repo,
     Branch,
+    Worktree,
     Context,
     FiveHour,
     SevenDay,
@@ -81,7 +83,7 @@ const RATE_LIMIT: &[&str] = &[
 ];
 
 /// Every segment, in the default display order, each at its `Kind`'s place.
-pub const SPECS: [Spec; 7] = [
+pub const SPECS: [Spec; 9] = [
     Spec {
         kind: Kind::Model,
         name: "model",
@@ -107,6 +109,19 @@ pub const SPECS: [Spec; 7] = [
         shown: true,
     },
     Spec {
+        kind: Kind::Repo,
+        name: "repo",
+        label: "Repository",
+        placeholders: &["host", "owner", "name"],
+        history: &[],
+        // Ahead of the rest but cost: the directory usually names the repository already.
+        priority: 45,
+        style: "bright_blue",
+        template: "{owner}/{name}",
+        measure: Measure::Text,
+        shown: false,
+    },
+    Spec {
         kind: Kind::Branch,
         name: "branch",
         label: "Branch",
@@ -117,6 +132,18 @@ pub const SPECS: [Spec; 7] = [
         template: "{branch}",
         measure: Measure::Text,
         shown: true,
+    },
+    Spec {
+        kind: Kind::Worktree,
+        name: "worktree",
+        label: "Worktree",
+        placeholders: &["name", "branch", "original_branch"],
+        history: &[],
+        priority: 65,
+        style: "bright_magenta",
+        template: "wt {name}",
+        measure: Measure::Text,
+        shown: false,
     },
     Spec {
         kind: Kind::Context,
@@ -393,10 +420,33 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             });
             (text?, None)
         }
+        Kind::Repo => {
+            let repo = session.workspace.as_ref()?.repo.as_ref()?;
+            let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+            // The segment is about the repository, which its name stands for.
+            let name = filled(&repo.name)?;
+            let text = template.render(|key| match key {
+                "host" => filled(&repo.host),
+                "owner" => filled(&repo.owner),
+                "name" => Some(name.clone()),
+                _ => None,
+            });
+            (text?, None)
+        }
         Kind::Branch => {
             let branch = env.branch?;
             let text = template.render(|key| match key {
                 "branch" => Some(branch.to_string()),
+                _ => None,
+            });
+            (text?, None)
+        }
+        Kind::Worktree => {
+            let worktree = session.worktree()?;
+            let text = template.render(|key| match key {
+                "name" => Some(worktree.name.to_string()),
+                "branch" => worktree.branch.map(str::to_string),
+                "original_branch" => worktree.original_branch.map(str::to_string),
                 _ => None,
             });
             (text?, None)
@@ -671,7 +721,12 @@ mod tests {
 
     const FULL: &str = r#"{
         "model": {"id": "claude-opus-5-5", "display_name": "Opus"},
-        "workspace": {"current_dir": "/home/me/proj", "project_dir": "/home/me/proj"},
+        "workspace": {
+            "current_dir": "/home/me/proj",
+            "project_dir": "/home/me/proj",
+            "repo": {"host": "github.com", "owner": "me", "name": "proj"}
+        },
+        "worktree": {"name": "my-feature", "branch": "worktree-my-feature", "original_branch": "main"},
         "context_window": {
             "used_percentage": 8,
             "total_input_tokens": 16000,
@@ -1127,6 +1182,59 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_worktree_and_repository() {
+        let text = |kind, template| text_with(kind, template, FULL).unwrap();
+        assert_eq!(
+            text(Kind::Worktree, "{name} {branch} {original_branch}"),
+            "my-feature worktree-my-feature main"
+        );
+        assert_eq!(
+            text(Kind::Repo, "{host} {owner} {name}"),
+            "github.com me proj"
+        );
+        let both = crate::config::parse("segments = [\"repo\", \"worktree\"]").unwrap();
+        let shown: Vec<String> = draw(FULL, &both).iter().map(|s| s.text()).collect();
+        assert_eq!(shown, ["me/proj", "wt my-feature"]);
+        // A GitLab project in subgroups has the whole path as its owner.
+        let gitlab = r#"{"workspace": {"repo": {
+            "host": "gitlab.com", "owner": "group/subgroup", "name": "proj"
+        }}}"#;
+        assert_eq!(
+            text_with(Kind::Repo, "{owner}", gitlab).as_deref(),
+            Some("group/subgroup")
+        );
+        assert_eq!(
+            text_with(Kind::Repo, "{host}/{owner}/{name}", gitlab).as_deref(),
+            Some("gitlab.com/group/subgroup/proj")
+        );
+    }
+
+    #[test]
+    fn shows_a_worktree_without_the_branches_claude_code_leaves_out() {
+        let template = "{name}[ on {branch}][ from {original_branch}]";
+        // A worktree a hook made has no branches.
+        let hook = r#"{"worktree": {"name": "my-feature", "path": "/p"}}"#;
+        assert_eq!(
+            text_with(Kind::Worktree, template, hook).as_deref(),
+            Some("my-feature")
+        );
+        // A worktree made with `git worktree add`, outside a worktree session.
+        let linked = r#"{"workspace": {"git_worktree": "feature-xyz"}}"#;
+        assert_eq!(
+            text_with(Kind::Worktree, template, linked).as_deref(),
+            Some("feature-xyz")
+        );
+        // A missing value outside brackets still hides the segment.
+        assert_eq!(text_with(Kind::Worktree, "{name} {branch}", hook), None);
+        // A repository without its owner or host keeps its name.
+        let bare = r#"{"workspace": {"repo": {"name": "proj"}}}"#;
+        assert_eq!(
+            text_with(Kind::Repo, "[{owner}/]{name}", bare).as_deref(),
+            Some("proj")
+        );
+    }
+
+    #[test]
     fn leaves_out_segments_without_data() {
         assert!(texts("{}").is_empty());
         assert_eq!(texts(r#"{"cwd": "/"}"#), Vec::<String>::new());
@@ -1137,6 +1245,16 @@ mod tests {
             "cost": {}
         }"#;
         assert_eq!(texts(early), ["7d 3%"]);
+        let extras = crate::config::parse("segments = [\"repo\", \"worktree\"]").unwrap();
+        for input in [
+            "{}",
+            r#"{"workspace": {"current_dir": "/a"}}"#,
+            r#"{"worktree": null, "workspace": {"repo": null, "git_worktree": null}}"#,
+            r#"{"worktree": {"branch": "b"}, "workspace": {"repo": {"host": "h", "owner": "o"}}}"#,
+            r#"{"worktree": {"name": ""}, "workspace": {"repo": {"name": ""}, "git_worktree": ""}}"#,
+        ] {
+            assert!(draw(input, &extras).is_empty(), "{input}");
+        }
     }
 
     #[test]

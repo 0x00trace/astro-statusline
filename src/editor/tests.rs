@@ -313,8 +313,9 @@ fn lists_the_5_hour_limit_as_not_shown_and_adds_it_back() {
         "{screen}"
     );
     assert!(!screen.contains("5h 35%"), "{screen}");
-    // The row, its six segments, the Not shown header, then the 5-hour limit.
-    f.press(&[KeyCode::Down; 8]);
+    // The row, its six segments, the Not shown header, the repository, the worktree, then the
+    // 5-hour limit.
+    f.press(&[KeyCode::Down; 10]);
     assert_eq!(
         layout_items(&f.app.doc.rows())[f.app.cursor],
         LayoutItem::Hidden(Kind::FiveHour)
@@ -333,6 +334,32 @@ fn lists_the_5_hour_limit_as_not_shown_and_adds_it_back() {
         ]]
     );
     assert!(f.screen(110, 30).contains("$1.23 │ 5h 35%"));
+}
+
+#[test]
+fn lists_the_worktree_and_repository_and_inserts_their_placeholders() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Layout);
+    let screen = f.screen(110, 30);
+    assert!(
+        screen.contains("    Repository") && screen.contains("    Worktree"),
+        "{screen}"
+    );
+    // The second placeholder of each list.
+    for (kind, inserted) in [
+        (Kind::Repo, "{owner}/{name}{owner}"),
+        (Kind::Worktree, "wt {name}{branch}"),
+    ] {
+        f.open(Section::Segment(kind)).press(&[
+            KeyCode::Enter,
+            KeyCode::Tab,
+            KeyCode::Down,
+            KeyCode::Enter,
+            KeyCode::Enter,
+        ]);
+        assert_eq!(f.app.doc.get(Field::Template(kind)).text, inserted);
+    }
+    assert!(config::parse(&f.app.doc.text()).is_ok());
 }
 
 #[test]
@@ -757,9 +784,9 @@ fn reorders_what_drops_first() {
     f.open(Section::DropOrder);
     let screen = f.screen(100, 30);
     assert!(screen.contains("1. Cost  drops first"), "{screen}");
-    assert!(screen.contains("7. Context  drops last"), "{screen}");
-    // Directory is fifth; move it to the top.
-    f.press(&[KeyCode::Down; 4]).typing("KKKK");
+    assert!(screen.contains("9. Context  drops last"), "{screen}");
+    // Directory is seventh; move it to the top.
+    f.press(&[KeyCode::Down; 6]).typing("KKKKKK");
     assert_eq!(f.app.cursor, 0);
     assert_eq!(
         f.app.doc.text(),

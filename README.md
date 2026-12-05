@@ -18,7 +18,9 @@ can add bars, graphs, predictions, and more rows.
 
 The 5-hour limit has a segment too, `five_hour`. It isn't in the default layout while Claude Code
 doesn't send a 5-hour limit. To show it when it does, add `"five_hour"` to `segments` in the config
-file, or under Layout in `astro-statusline config`.
+file, or under Layout in `astro-statusline config`. Two more segments are left out of the default
+layout, and added the same way: `repo`, the repository, such as `anthropics/claude-code`, and
+`worktree`, the git worktree the session is in.
 
 ## Install
 
@@ -53,7 +55,7 @@ opens a full-screen editor for the [config file](#configure), with the status li
 Claude Code would show it, by the same code. The preview changes as you type, before anything is saved.
 
 - **Preview**: `[` and `]` switch between sample sessions: mid-session, a fresh session, near the
-  limits, without a subscription (no rate limits), a detached `HEAD`, and outside git. `<` and `>` set
+  limits, without a subscription (no rate limits), a detached `HEAD`, in a worktree, and outside git. `<` and `>` set
   the terminal width it stands in for, marked with `┊`, to see what drops on a narrow terminal. Glyphs
   that terminals draw at different widths, such as Nerd Font icons, are flagged under it.
 - **Presets**: configs to start from: Default (every key at its default, with comments), Plain ASCII
@@ -88,14 +90,15 @@ Every key is optional. These are the defaults:
 
 ```toml
 # The segments to show, left to right. Leave one out to hide it. five_hour, the 5-hour limit,
-# is left out while Claude Code doesn't send one; add it to show it again.
+# is left out while Claude Code doesn't send one; add it to show it again. repo, the repository,
+# and worktree are left out too; add them to show them.
 segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 # Or several rows, top to bottom, instead of segments:
 # lines = [["model", "directory", "branch"], ["context", "seven_day", "cost"]]
 # "fill" in a row pushes the segments after it to the right edge.
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
-# order: cost, seven_day, five_hour, branch, directory, model, and context last.
+# order: cost, repo, seven_day, five_hour, worktree, branch, directory, model, and context last.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -104,7 +107,9 @@ padding = 0
 [colors]
 model = "cyan"
 directory = "blue"
+repo = "bright_blue"
 branch = "magenta"
+worktree = "bright_magenta"
 # usage takes the usage color below, by how much is used.
 context = "usage"
 five_hour = "usage"
@@ -135,7 +140,9 @@ seven_day = [50, 80]
 separator = " │ "
 model = "{name}"
 directory = "{name}"
+repo = "{owner}/{name}"
 branch = "{branch}"
+worktree = "wt {name}"
 context = "ctx {percent}"
 five_hour = "5h {percent}"
 seven_day = "7d {percent}"
@@ -238,7 +245,9 @@ they come and go:
 |---|---|
 | `model` | `{name}` |
 | `directory` | `{name}`, as `[directory] mode` shows it |
+| `repo` | `{host}` `{owner}` `{name}` |
 | `branch` | `{branch}` |
+| `worktree` | `{name}` `{branch}` `{original_branch}` |
 | `context` | `{percent}` `{bar}` `{graph}` `{eta}` `{tokens}` `{size}` `{compact_at}` `{compact_percent}` `{full_percent}` |
 | `five_hour`, `seven_day` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` |
 | `cost` | `{usd}` `{rate}` `{graph}` |
@@ -264,6 +273,13 @@ they come and go:
 - `{eta}` on the context: when it reaches the auto-compact window, or fills the whole window without
   one, at the rate it grew over the last 15 minutes of work. It doesn't count down while you're idle.
 - `{rate}`: the session's cost per hour so far, idle time included.
+- `{host}`, `{owner}`, `{name}` on the repository: from its `origin` remote, such as `github.com`,
+  `anthropics`, and `claude-code`. A GitLab project in subgroups has the whole path as its owner,
+  such as `group/subgroup`. Claude Code doesn't send the repository without an `origin` remote.
+- `{name}`, `{branch}`, `{original_branch}` on the worktree: its name, its branch, and the branch
+  checked out before the session entered it. In a worktree session, as `claude -w` starts, all
+  three are there, except that a worktree made by a hook has no branches. In a worktree made with
+  `git worktree add`, only `{name}` is, so put the others in brackets.
 
 A segment still needs the data it's about: the context segment shows only with a context percentage,
 the cost segment only with a cost, and so on, whatever the template says. A value outside brackets

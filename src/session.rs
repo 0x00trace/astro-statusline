@@ -27,6 +27,9 @@ pub struct Session {
     pub rate_limits: Option<RateLimits>,
     #[serde(default, deserialize_with = "lenient")]
     pub cost: Option<Cost>,
+    /// Present only while the session is in a worktree session, as `claude -w` starts.
+    #[serde(default, deserialize_with = "lenient")]
+    pub worktree: Option<Worktree>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -42,6 +45,49 @@ pub struct Workspace {
     /// The directory Claude Code was started in, which stays the same when the session `cd`s.
     #[serde(default, deserialize_with = "lenient")]
     pub project_dir: Option<PathBuf>,
+    /// The repository, parsed from its `origin` remote. Absent outside a repository or without
+    /// an `origin` remote.
+    #[serde(default, deserialize_with = "lenient")]
+    pub repo: Option<Repo>,
+    /// The name of the linked worktree the current directory is in, one made with
+    /// `git worktree add`. Absent in the main working tree.
+    #[serde(default, deserialize_with = "lenient")]
+    pub git_worktree: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Repo {
+    /// Such as `github.com`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub host: Option<String>,
+    /// Such as `anthropics`, or the whole path, such as `group/subgroup`, for a GitLab project
+    /// in subgroups.
+    #[serde(default, deserialize_with = "lenient")]
+    pub owner: Option<String>,
+    /// Such as `claude-code`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Worktree {
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: Option<String>,
+    /// The worktree's branch. Absent for a worktree a hook made.
+    #[serde(default, deserialize_with = "lenient")]
+    pub branch: Option<String>,
+    /// The branch checked out before the session entered the worktree. Absent for a worktree a
+    /// hook made.
+    #[serde(default, deserialize_with = "lenient")]
+    pub original_branch: Option<String>,
+}
+
+/// The worktree the session is in, as the worktree segment shows it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorktreeInfo<'a> {
+    pub name: &'a str,
+    pub branch: Option<&'a str>,
+    pub original_branch: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -105,6 +151,30 @@ impl Session {
     pub fn project_dir(&self) -> Option<&Path> {
         self.workspace.as_ref()?.project_dir.as_deref()
     }
+
+    /// The worktree the session is in: `worktree` in a worktree session, or else the linked
+    /// worktree `workspace.git_worktree` names, which Claude Code sends without its branches.
+    /// Empty names count as none.
+    pub fn worktree(&self) -> Option<WorktreeInfo<'_>> {
+        fn filled(text: &Option<String>) -> Option<&str> {
+            text.as_deref().filter(|text| !text.is_empty())
+        }
+        if let Some(worktree) = &self.worktree
+            && let Some(name) = filled(&worktree.name)
+        {
+            return Some(WorktreeInfo {
+                name,
+                branch: filled(&worktree.branch),
+                original_branch: filled(&worktree.original_branch),
+            });
+        }
+        let name = filled(&self.workspace.as_ref()?.git_worktree)?;
+        Some(WorktreeInfo {
+            name,
+            branch: None,
+            original_branch: None,
+        })
+    }
 }
 
 /// Deserializes an optional field, reading a value of the wrong type (including `null`) as
@@ -166,6 +236,37 @@ mod tests {
                 session.cwd.is_none() && session.model.is_none() && session.workspace.is_none()
             );
         }
+    }
+
+    #[test]
+    fn reads_the_worktree_and_falls_back_to_the_linked_one() {
+        let session = Session::parse(
+            br#"{"worktree": {"name": "my-feature", "branch": "worktree-my-feature",
+                              "original_branch": "main", "path": "/p"},
+                 "workspace": {"git_worktree": "other"}}"#,
+        );
+        assert_eq!(
+            session.worktree(),
+            Some(WorktreeInfo {
+                name: "my-feature",
+                branch: Some("worktree-my-feature"),
+                original_branch: Some("main"),
+            })
+        );
+        let linked = Session::parse(br#"{"workspace": {"git_worktree": "feature-xyz"}}"#);
+        assert_eq!(
+            linked.worktree(),
+            Some(WorktreeInfo {
+                name: "feature-xyz",
+                branch: None,
+                original_branch: None,
+            })
+        );
+        // A worktree without a name, or with an empty one, is no worktree.
+        let nameless =
+            Session::parse(br#"{"worktree": {"name": "", "branch": "b"}, "workspace": {}}"#);
+        assert_eq!(nameless.worktree(), None);
+        assert_eq!(Session::parse(b"{}").worktree(), None);
     }
 
     #[test]

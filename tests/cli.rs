@@ -120,6 +120,30 @@ fn renders_odd_values_byte_for_byte() {
 }
 
 #[test]
+fn shows_the_worktree_and_repository_only_while_claude_code_sends_them() {
+    let config = "segments = [\"model\", \"repo\", \"worktree\"]";
+    let draw = |input: &[u8]| run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    for input in [
+        &br#"{"model": {"display_name": "Opus"}}"#[..],
+        br#"{"model": {"display_name": "Opus"}, "worktree": null, "workspace": {"repo": null}}"#,
+    ] {
+        let out = draw(input);
+        assert_eq!(out.stdout, "Opus\n");
+        assert_eq!(out.stderr, "");
+    }
+    let out = draw(
+        br#"{"model": {"display_name": "Opus"},
+            "workspace": {"repo": {"host": "github.com", "owner": "anthropics", "name": "claude-code"}},
+            "worktree": {"name": "my-feature", "branch": "worktree-my-feature", "original_branch": "main"}}"#,
+    );
+    assert_eq!(
+        out.stdout,
+        "Opus │ anthropics/claude-code │ wt my-feature\n"
+    );
+    assert_eq!(out.stderr, "");
+}
+
+#[test]
 fn drops_segments_in_the_configured_order() {
     let input = br#"{"model": {"display_name": "Opus"}, "cwd": "/home/me/project",
         "cost": {"total_cost_usd": 1.5}}"#;

@@ -165,6 +165,131 @@ fn shows_the_pull_request_only_while_claude_code_sends_it() {
     assert_eq!(out.stderr, "");
 }
 
+/// A session with something to link in each segment that links.
+const LINKABLE: &[u8] = br#"{"model": {"display_name": "Opus"},
+    "workspace": {"current_dir": "/home/me/my proj",
+                  "repo": {"host": "github.com", "owner": "anthropics", "name": "claude-code"}},
+    "pr": {"number": 1234, "url": "https://github.com/anthropics/claude-code/pull/1234",
+           "review_state": "pending"}}"#;
+
+/// `text` without its OSC 8 escapes.
+fn without_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("\x1b]8;") {
+        out.push_str(&rest[..start]);
+        let end = rest[start..].find('\x07').expect("every link escape ends");
+        rest = &rest[start + end + 1..];
+    }
+    out + rest
+}
+
+/// How many links `text` opens and how many it closes.
+fn links_opened_and_closed(text: &str) -> (usize, usize) {
+    let closed = text.matches("\x1b]8;;\x07").count();
+    (text.matches("\x1b]8;;").count() - closed, closed)
+}
+
+#[test]
+fn links_the_pull_request_repository_and_directory_byte_for_byte() {
+    let config = "links = true\nsegments = [\"directory\", \"repo\", \"pr\", \"model\"]";
+    let out = run_with_config(Some(config), LINKABLE, &[]);
+    let separator = "\x1b[2m │ \x1b[0m";
+    let expected = [
+        "\x1b]8;;file:///home/me/my%20proj\x07\x1b[34mmy proj\x1b[0m\x1b]8;;\x07",
+        "\x1b]8;;https://github.com/anthropics/claude-code\x07\x1b[94manthropics/claude-code\x1b[0m\x1b]8;;\x07",
+        "\x1b]8;;https://github.com/anthropics/claude-code/pull/1234\x07\x1b[96mPR #1234 pending\x1b[0m\x1b]8;;\x07",
+        "\x1b[36mOpus\x1b[0m",
+    ]
+    .join(separator);
+    assert_eq!(out.stdout, format!("{expected}\n"));
+    assert_eq!(out.stderr, "");
+    // NO_COLOR leaves the links.
+    let out = run_with_config(Some(config), LINKABLE, &[("NO_COLOR", "1")]);
+    assert_eq!(links_opened_and_closed(&out.stdout), (3, 3));
+    assert_eq!(
+        without_links(&out.stdout),
+        "my proj │ anthropics/claude-code │ PR #1234 pending │ Opus\n"
+    );
+}
+
+#[test]
+fn keeps_a_hostile_url_inside_its_link() {
+    let config = "links = true\nsegments = [\"pr\"]";
+    let input =
+        br#"{"pr": {"number": 1, "url": "https://h/x\u001b]8;;https://evil\u0007 \u001b[31m"}}"#;
+    let out = run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    assert_eq!(
+        out.stdout,
+        "\x1b]8;;https://h/x%1B%5D8%3B%3Bhttps://evil%07%20%1B%5B31m\x07PR #1\x1b]8;;\x07\n"
+    );
+    // A link to anything but a web page is left out, and the segment stays.
+    let input = br#"{"pr": {"number": 1, "url": "javascript:alert(1)"}}"#;
+    let out = run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    assert_eq!(out.stdout, "PR #1\n");
+}
+
+#[test]
+fn draws_no_link_around_a_segment_cut_to_nothing() {
+    // 4 columns, all Claude Code's edges, leave no room for any text.
+    let config = "links = true\nlines = [[\"pr\"], [\"directory\"]]";
+    let out = run_with_config(Some(config), LINKABLE, &[("COLUMNS", "4")]);
+    assert_eq!(out.stdout, "\n");
+    let config = format!("{config}\npadding = 3");
+    let out = run_with_config(Some(&config), LINKABLE, &[("COLUMNS", "10")]);
+    assert_eq!(out.stdout, "\n");
+}
+
+#[test]
+fn links_take_no_columns() {
+    let segments = "segments = [\"model\", \"directory\", \"repo\", \"pr\", \"fill\", \"cost\"]";
+    let mut dropped = false;
+    for columns in ["12", "20", "30", "45", "52", "60", "80"] {
+        let draw = |links: bool| {
+            let config = format!("{segments}\nlinks = {links}");
+            let env = [("NO_COLOR", "1"), ("COLUMNS", columns)];
+            run_with_config(Some(&config), LINKABLE, &env).stdout
+        };
+        let (linked, plain) = (draw(true), draw(false));
+        assert_eq!(without_links(&linked), plain, "at {columns} columns");
+        let (opened, closed) = links_opened_and_closed(&linked);
+        assert_eq!(opened, closed, "at {columns} columns");
+        dropped |= opened < 3;
+    }
+    assert!(dropped, "some width should drop a linked segment");
+}
+
+#[test]
+fn closes_every_link_even_in_a_cut_segment() {
+    let config = "links = true\nsegments = [\"pr\", \"repo\", \"directory\"]\n\
+                  max_width.pr = 6\nmax_width.repo = 8";
+    let out = run_with_config(Some(config), LINKABLE, &[]);
+    assert_eq!(links_opened_and_closed(&out.stdout), (3, 3));
+    assert!(
+        out.stdout.contains(
+            "\x1b]8;;https://github.com/anthropics/claude-code/pull/1234\x07\x1b[96mPR #1…\x1b[0m\x1b]8;;\x07"
+        ),
+        "{:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("anthrop…\x1b[0m\x1b]8;;\x07"),
+        "{:?}",
+        out.stdout
+    );
+    // A lone segment a narrow terminal cuts: 10 columns leave 6.
+    let config = "links = true\nsegments = [\"pr\"]";
+    let out = run_with_config(
+        Some(config),
+        LINKABLE,
+        &[("NO_COLOR", "1"), ("COLUMNS", "10")],
+    );
+    assert_eq!(
+        out.stdout,
+        "\x1b]8;;https://github.com/anthropics/claude-code/pull/1234\x07PR #1…\x1b]8;;\x07\n"
+    );
+}
+
 #[test]
 fn drops_segments_in_the_configured_order() {
     let input = br#"{"model": {"display_name": "Opus"}, "cwd": "/home/me/project",

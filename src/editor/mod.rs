@@ -84,16 +84,18 @@ enum Section {
     UsageColors,
     Bar,
     Graph,
+    Links,
     ClaudeCode,
 }
 
 /// The sections before the segments' and after them.
 const FIRST_SECTIONS: [Section; 3] = [Section::Presets, Section::Layout, Section::DropOrder];
-const LAST_SECTIONS: [Section; 5] = [
+const LAST_SECTIONS: [Section; 6] = [
     Section::Separator,
     Section::UsageColors,
     Section::Bar,
     Section::Graph,
+    Section::Links,
     Section::ClaudeCode,
 ];
 
@@ -164,6 +166,7 @@ impl Section {
                 Field::BarMarker,
             ],
             Section::Graph => vec![Field::GraphWidth, Field::GraphChars],
+            Section::Links => vec![Field::Links],
             Section::Presets | Section::Layout | Section::DropOrder => Vec::new(),
         }
     }
@@ -632,7 +635,14 @@ impl App {
     }
 
     fn open_field(&mut self, field: Field) {
-        let text = self.doc.get(field).text;
+        let shown = self.doc.get(field);
+        if field == Field::Links {
+            // On or off, so Enter flips it. A value with a mistake turns on.
+            let on = shown.text == "true" && shown.error.is_none();
+            self.doc.set(field, (!on).into());
+            return;
+        }
+        let text = shown.text;
         self.mode = match field {
             Field::Style(_) => Mode::Style(Picker::new(field, &text)),
             _ => Mode::Edit(Edit {

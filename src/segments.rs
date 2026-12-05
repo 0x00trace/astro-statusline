@@ -10,6 +10,7 @@ use crate::config::{Colors, Config, ContextScale, DirectoryMode};
 use crate::context;
 use crate::graph::{self, Scale};
 use crate::history::Sample;
+use crate::link::{self, Url};
 use crate::predict;
 use crate::render::{self, Segment};
 use crate::session::{RateLimit, Session};
@@ -583,11 +584,35 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
         (text, style)
     });
     let segment = Segment::from_pieces(pieces, config.priority(kind));
+    let link = if config.links {
+        link_of(kind, session)
+    } else {
+        None
+    };
     Some(
         segment
             .capped(config.max_width.get(kind))
-            .on(base.background_color()),
+            .on(base.background_color())
+            .linked(link),
     )
+}
+
+/// Where segment `kind` links to: the pull request, the repository's page, or the current
+/// directory. `None` for the rest, and when the session lacks what the link needs.
+fn link_of(kind: Kind, session: &Session) -> Option<Url> {
+    match kind {
+        Kind::Pr => link::web(session.pr.as_ref()?.url.as_deref()?),
+        Kind::Repo => {
+            let repo = session.workspace.as_ref()?.repo.as_ref()?;
+            link::repo(
+                repo.host.as_deref()?,
+                repo.owner.as_deref()?,
+                repo.name.as_deref()?,
+            )
+        }
+        Kind::Directory => link::file(session.current_dir()?),
+        _ => None,
+    }
 }
 
 /// The directory `dir` as `mode` shows it, or `None` when that's empty, as the name of `/` is.

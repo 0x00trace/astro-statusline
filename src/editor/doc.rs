@@ -40,6 +40,8 @@ pub enum Field {
     ContextScale,
     /// `[context] compact_window`.
     CompactWindow,
+    /// `links`, on or off.
+    Links,
 }
 
 /// The TOML type a field is written as.
@@ -52,6 +54,8 @@ enum Shape {
     List,
     /// Text, or a whole number.
     TextOrInteger,
+    /// `true` or `false`.
+    Boolean,
 }
 
 impl Field {
@@ -74,6 +78,7 @@ impl Field {
             Field::DirectoryMode => ("directory", "mode"),
             Field::ContextScale => ("context", "scale"),
             Field::CompactWindow => ("context", "compact_window"),
+            Field::Links => ("", "links"),
         }
     }
 
@@ -85,6 +90,7 @@ impl Field {
             Field::ShowFrom(_) => Shape::Number,
             Field::Thresholds(_) => Shape::List,
             Field::CompactWindow => Shape::TextOrInteger,
+            Field::Links => Shape::Boolean,
             _ => Shape::Text,
         }
     }
@@ -118,6 +124,13 @@ impl Field {
             Field::ContextScale => {
                 let scale = config::parse_context_scale(text)?;
                 return Ok(Value::from(scale.to_string()));
+            }
+            Field::Links => {
+                return match text.trim().to_ascii_lowercase().as_str() {
+                    "true" | "on" | "yes" => Ok(Value::from(true)),
+                    "false" | "off" | "no" => Ok(Value::from(false)),
+                    _ => Err(format!("links {text:?} isn't true or false")),
+                };
             }
             Field::CompactWindow => {
                 // A number of tokens is written as a number, so "400k" reads 400000.
@@ -248,12 +261,25 @@ impl Doc {
             }
             (Shape::TextOrInteger, item) if item.is_str() => field.value(&text).err(),
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
+            (Shape::Boolean, item) if item.is_bool() => None,
+            (Shape::Boolean, item) if item.is_str() => Some(format!(
+                "{key} {} is text; write true or false without quotes",
+                written(item)
+            )),
+            (Shape::Boolean, item) => Some(format!("{key} {} isn't true or false", written(item))),
         };
         Shown {
             text,
             set: true,
             error,
         }
+    }
+
+    /// The field's value as the file writes it, a string in quotes, or `None` when the file leaves
+    /// it out.
+    pub fn written(&self, field: Field) -> Option<String> {
+        let (table, key) = field.path();
+        lookup(&self.0, table, key).map(written)
     }
 
     /// Sets the field from the text typed into it, or says what is wrong with the text. An optional
@@ -444,6 +470,13 @@ fn lookup<'d>(doc: &'d DocumentMut, table: &str, key: &str) -> Option<&'d Item> 
 fn text_of(item: &Item) -> String {
     match item.as_value() {
         Some(Value::String(text)) => text.value().clone(),
+        _ => written(item),
+    }
+}
+
+/// A value as the file writes it, a string in quotes and escapes.
+fn written(item: &Item) -> String {
+    match item.as_value() {
         Some(value) => {
             // A value's decor holds the spaces and any comment around it.
             let mut value = value.clone();

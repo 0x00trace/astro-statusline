@@ -384,6 +384,64 @@ fn lists_the_pull_request_and_inserts_its_placeholders() {
 }
 
 #[test]
+fn turns_links_on_and_off() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Links);
+    assert!(
+        f.screen(110, 30).contains("Links         off"),
+        "{}",
+        f.screen(110, 30)
+    );
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(f.app.doc.text(), "links = true\n");
+    assert!(config::parse(&f.app.doc.text()).unwrap().links);
+    assert!(f.screen(110, 30).contains("Links         on"));
+    // The preview shows the text alone, with links on as with them off.
+    assert!(
+        f.screen(110, 30)
+            .contains("  Opus 5.5 │ my-project │ main │ ctx 42% │ 7d 18% │ $1.23")
+    );
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(f.app.doc.text(), "links = false\n");
+    assert!(!config::parse(&f.app.doc.text()).unwrap().links);
+    f.typing("r");
+    assert_eq!(f.app.doc.text(), "");
+
+    // Text, even "true", is a mistake the row shows as written, as the config file reads it.
+    let mut f = Fixture::new(Some("links = \"true\"\n"));
+    f.open(Section::Links);
+    let error = f.app.doc.get(Field::Links).error.unwrap();
+    assert_eq!(
+        error,
+        "links \"true\" is text; write true or false without quotes"
+    );
+    assert!(
+        f.screen(110, 30).contains("Links         \"true\""),
+        "{}",
+        f.screen(110, 30)
+    );
+    assert!(config::parse(&f.app.doc.text()).is_err());
+    // In TOML's own escapes, so the value can be copied back into the file.
+    let f = Fixture::new(Some("links = \"a\\u0007b\"\n"));
+    assert_eq!(
+        f.app.doc.get(Field::Links).error.unwrap(),
+        "links \"a\\u0007b\" is text; write true or false without quotes"
+    );
+    let f = Fixture::new(Some("links = 1\n"));
+    assert_eq!(
+        f.app.doc.get(Field::Links).error.unwrap(),
+        "links 1 isn't true or false"
+    );
+
+    // A value that isn't true or false shows as a mistake, and Enter turns links on.
+    let mut f = Fixture::new(Some("links = \"yes\"\n"));
+    f.open(Section::Links);
+    assert!(f.app.doc.get(Field::Links).error.is_some());
+    f.press(&[KeyCode::Enter]);
+    assert_eq!(f.app.doc.text(), "links = true\n");
+}
+
+#[test]
 fn arranges_segments_into_rows() {
     let mut f = Fixture::new(Some(
         "# Mine.\nsegments = [\"model\", \"directory\", \"cost\"]\n",

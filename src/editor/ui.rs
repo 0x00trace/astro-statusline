@@ -430,7 +430,10 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
              takes that many columns at each end of the line.",
             dim(),
         ));
-        let ours: u64 = app.doc.get(Field::Padding).text.parse().unwrap_or(0);
+        // A padding the config file can't read, such as one in quotes, leaves the status line at 0.
+        let ours = (app.doc.integer(Field::Padding))
+            .and_then(|padding| u64::try_from(padding).ok())
+            .unwrap_or(0);
         let theirs = app.claude_padding.unwrap_or(0);
         if ours != theirs {
             lines.push(Line::styled(

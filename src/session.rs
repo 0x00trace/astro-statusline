@@ -147,6 +147,14 @@ pub struct Cost {
     /// Wall-clock time the session has run, idle time included.
     #[serde(default, deserialize_with = "lenient")]
     pub total_duration_ms: Option<f64>,
+    /// Time spent waiting for API responses.
+    #[serde(default, deserialize_with = "lenient")]
+    pub total_api_duration_ms: Option<f64>,
+    /// Lines of code added and removed in the session.
+    #[serde(default, deserialize_with = "lenient")]
+    pub total_lines_added: Option<u64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub total_lines_removed: Option<u64>,
 }
 
 impl Session {
@@ -285,6 +293,26 @@ mod tests {
             Session::parse(br#"{"worktree": {"name": "", "branch": "b"}, "workspace": {}}"#);
         assert_eq!(nameless.worktree(), None);
         assert_eq!(Session::parse(b"{}").worktree(), None);
+    }
+
+    #[test]
+    fn reads_lines_changed_and_time_waiting_on_the_api() {
+        let session = Session::parse(
+            br#"{"cost": {"total_cost_usd": 0.01, "total_lines_added": 156,
+                          "total_lines_removed": 23, "total_api_duration_ms": 2300}}"#,
+        );
+        let cost = session.cost.unwrap();
+        assert_eq!(cost.total_lines_added, Some(156));
+        assert_eq!(cost.total_lines_removed, Some(23));
+        assert_eq!(cost.total_api_duration_ms, Some(2300.0));
+        let odd = Session::parse(
+            br#"{"cost": {"total_lines_added": -1, "total_lines_removed": "2",
+                          "total_api_duration_ms": null}}"#,
+        )
+        .cost
+        .unwrap();
+        assert!(odd.total_lines_added.is_none() && odd.total_lines_removed.is_none());
+        assert!(odd.total_api_duration_ms.is_none());
     }
 
     #[test]

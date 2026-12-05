@@ -213,7 +213,7 @@ pub const SPECS: [Spec; 10] = [
         kind: Kind::Cost,
         name: "cost",
         label: "Cost",
-        placeholders: &["usd", "rate", "graph"],
+        placeholders: &["usd", "rate", "graph", "added", "removed", "api_time"],
         history: &["graph"],
         priority: 40,
         style: "dim",
@@ -569,6 +569,13 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                     .and_then(|ms| predict::cost_rate(usd, ms))
                     .map(|rate| format!("${rate:.2}")),
                 "graph" => graph(env, |s| s.cost, Scale::Increase),
+                "added" => cost.total_lines_added.map(|lines| lines.to_string()),
+                "removed" => cost.total_lines_removed.map(|lines| lines.to_string()),
+                "api_time" => cost
+                    .total_api_duration_ms
+                    .filter(|ms| ms.is_finite() && *ms >= 0.0)
+                    // `as` rounds toward zero and saturates.
+                    .map(|ms| units::milliseconds(ms as u64)),
                 _ => None,
             });
             (text?, None)
@@ -792,7 +799,13 @@ mod tests {
             "five_hour": {"used_percentage": 23.5, "resets_at": 1738425600},
             "seven_day": {"used_percentage": 41.2, "resets_at": 1738857600}
         },
-        "cost": {"total_cost_usd": 0.01234, "total_duration_ms": 45000}
+        "cost": {
+            "total_cost_usd": 0.01234,
+            "total_duration_ms": 45000,
+            "total_api_duration_ms": 2300,
+            "total_lines_added": 156,
+            "total_lines_removed": 23
+        }
     }"#;
 
     /// When the fixtures are drawn: an hour before `FULL`'s 5-hour window resets.
@@ -1318,6 +1331,39 @@ mod tests {
         let bare = r#"{"pr": {"number": 7}}"#;
         assert_eq!(text(template, bare).as_deref(), Some("#7"));
         assert_eq!(text("#{number} {review_state}", bare), None);
+    }
+
+    #[test]
+    fn shows_lines_changed_and_time_waiting_on_the_api() {
+        let text = |template, input| text_with(Kind::Cost, template, input);
+        let input = r#"{"cost": {"total_cost_usd": 0.01, "total_lines_added": 156,
+            "total_lines_removed": 23, "total_api_duration_ms": 2300}}"#;
+        assert_eq!(
+            text("{usd} +{added} -{removed} api {api_time}", input).as_deref(),
+            Some("$0.01 +156 -23 api 2.3s")
+        );
+        let long = r#"{"cost": {"total_cost_usd": 4, "total_api_duration_ms": 5400000}}"#;
+        assert_eq!(text("{api_time}", long).as_deref(), Some("1h30m"));
+        // Without one of them, nothing is drawn for it: what's in brackets goes, and a value
+        // outside brackets hides the segment, as for any placeholder.
+        let template = "{usd}[ +{added}][ -{removed}][ api {api_time}]";
+        for missing in [
+            r#"{"cost": {"total_cost_usd": 0.01}}"#,
+            r#"{"cost": {"total_cost_usd": 0.01, "total_lines_added": null,
+                "total_lines_removed": "3", "total_api_duration_ms": -5}}"#,
+        ] {
+            assert_eq!(
+                text(template, missing).as_deref(),
+                Some("$0.01"),
+                "{missing}"
+            );
+            assert_eq!(text("{usd} {added}", missing), None, "{missing}");
+        }
+        // The rest of the cost segment draws as before.
+        assert_eq!(text("{usd}[ ({rate}/h)]", input).as_deref(), Some("$0.01"));
+        // Lines and API time still need a cost, as the rest of the segment does.
+        let no_cost = r#"{"cost": {"total_lines_added": 5, "total_api_duration_ms": 100}}"#;
+        assert_eq!(text("{added} {api_time}", no_cost), None);
     }
 
     #[test]

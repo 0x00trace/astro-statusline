@@ -264,13 +264,14 @@ impl Doc {
                 true => "a list of tables",
                 false => "a table",
             };
+            let wanted = match field {
+                Field::Separator(_) => "text in quotes, or a list of text",
+                field => field.shape().wanted(),
+            };
             return Shown {
                 text: String::new(),
                 set: true,
-                error: Some(format!(
-                    "{name} is {what}; write {}",
-                    field.shape().wanted()
-                )),
+                error: Some(format!("{name} is {what}; write {wanted}")),
             };
         }
         let text = text_of(item);
@@ -312,7 +313,10 @@ impl Doc {
     /// it out.
     pub fn written(&self, field: Field) -> Option<String> {
         let (table, key) = field.path();
-        lookup(&self.0, table, key).map(written)
+        // A table isn't a value the file writes for the field, so it isn't shown as one.
+        lookup(&self.0, table, key)
+            .filter(|item| !item.is_table_like() && !item.is_array_of_tables())
+            .map(written)
     }
 
     /// Sets the field from the text typed into it, or says what is wrong with the text. An optional
@@ -358,8 +362,14 @@ impl Doc {
     /// and otherwise as a list with one for each row.
     fn set_separator(&mut self, row: usize, value: Value) {
         let rows = self.rows().len().max(row + 1);
+        // A row whose separator is a mistake, such as a table, takes the default.
         let mut each: Vec<String> = (0..rows)
-            .map(|row| self.get(Field::Separator(row)).text)
+            .map(|row| match self.get(Field::Separator(row)) {
+                Shown {
+                    error: None, text, ..
+                } => text,
+                _ => lookup(&DEFAULT_DOC, "format", "separator").map_or_else(String::new, text_of),
+            })
             .collect();
         each[row] = value.as_str().unwrap_or_default().to_string();
         let value = if each.iter().all(|text| *text == each[0]) {
@@ -693,8 +703,19 @@ mod tests {
         );
         assert_eq!(
             error(Field::Separator(0)),
-            "format.separator is a list of tables; write text in quotes"
+            "format.separator is a list of tables; write text in quotes, or a list of text"
         );
+        // Setting one row's separator over a table gives the other rows the default, not
+        // nothing.
+        let mut rows =
+            Doc::parse("lines = [[\"model\"], [\"cost\"]]\n[format.separator]\nx = 1\n").unwrap();
+        rows.put(Field::Separator(1), " | ").unwrap();
+        assert_eq!(rows.get(Field::Separator(0)).text, " │ ");
+        assert_eq!(rows.get(Field::Separator(1)).text, " | ");
+        assert!(rows.written(Field::Links).is_none());
+        let links = Doc::parse("[links]\nx = 1\n").unwrap();
+        // What the file writes isn't shown for a table either.
+        assert_eq!(links.written(Field::Links), None);
     }
 
     #[test]

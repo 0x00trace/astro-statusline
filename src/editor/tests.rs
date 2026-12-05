@@ -599,6 +599,25 @@ fn sets_what_the_context_counts_against() {
 }
 
 #[test]
+fn lists_placeholders_with_their_whole_names() {
+    let mut f = Fixture::new(None);
+    f.open(Section::Segment(Kind::Context))
+        .press(&[KeyCode::Enter, KeyCode::Tab]);
+    let screen = f.screen(110, 40);
+    let rows: Vec<&str> = screen
+        .lines()
+        .filter(|line| line.contains("│ {compact_p") || line.contains("│ {full_p"))
+        .collect();
+    assert_eq!(rows.len(), 2, "{screen}");
+    for row in rows {
+        assert!(
+            row.contains("{compact_percent}") || row.contains("{full_percent}"),
+            "{screen}"
+        );
+    }
+}
+
+#[test]
 fn shows_a_compact_window_that_is_not_a_number_as_a_mistake() {
     let mut f = Fixture::new(Some("[context]\ncompact_window = 4.5\n"));
     f.open(Section::Segment(Kind::Context));
@@ -611,6 +630,11 @@ fn shows_a_compact_window_that_is_not_a_number_as_a_mistake() {
     f.open(Section::Segment(Kind::Context));
     let screen = f.screen(110, 30);
     assert!(screen.contains("Auto-compact  400_000"), "{screen}");
+    assert!(!screen.contains("isn't"), "{screen}");
+    // Any integer TOML reads, as the config file reads it.
+    let mut f = Fixture::new(Some("[context]\ncompact_window = 0x61A80\n"));
+    f.open(Section::Segment(Kind::Context));
+    let screen = f.screen(110, 30);
     assert!(!screen.contains("isn't"), "{screen}");
 }
 

@@ -276,9 +276,12 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 window.context_window_size,
                 setting,
             );
-            let shown = usage.percent(scale)?;
-            // The color and show_from go by how near auto-compact is, on either scale.
-            let nearness = usage.compact?;
+            // A setting that needs a value Claude Code didn't send leaves out only the placeholders
+            // that need it.
+            let shown = usage.percent(scale);
+            // The color and show_from go by how near auto-compact is, on either scale, or by
+            // Claude Code's percentage when the setting can't count it.
+            let nearness = usage.compact.unwrap_or(used);
             if !config.show_from.shows(kind, nearness) {
                 return None;
             }
@@ -296,8 +299,8 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 )
             };
             let text = format.context.render(|key| match key {
-                "percent" => Some(percent(shown)),
-                "bar" => graph::bar(shown, mark, &config.bar),
+                "percent" => shown.map(percent),
+                "bar" => shown.and_then(|shown| graph::bar(shown, mark, &config.bar)),
                 "graph" => graph(env, |s| past(s).percent(scale), Scale::Percent),
                 // When auto-compact starts, or the window fills without it.
                 "eta" => env.now.and_then(|now| {
@@ -308,7 +311,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 "tokens" => window.total_input_tokens.map(units::tokens),
                 "size" => window.context_window_size.map(units::tokens),
                 "compact_at" => usage.window.map(units::tokens),
-                "compact_percent" => Some(percent(nearness)),
+                "compact_percent" => usage.compact.map(percent),
                 "full_percent" => usage.full.map(percent),
                 _ => None,
             });
@@ -1242,6 +1245,69 @@ mod tests {
                 .unwrap();
         let shown = draw(NEAR_COMPACT, &config).pop().unwrap().text();
         assert_eq!(format!("{shown}\n"), block("```text\n"));
+    }
+
+    #[test]
+    fn reads_an_update_before_the_first_response_as_no_context_value() {
+        // Before the first response, Claude Code sends 0 tokens and no percentage.
+        let startup = Sample {
+            t: NOW - 120,
+            context: None,
+            context_tokens: Some(0),
+            context_size: Some(1_000_000),
+            ..Sample::default()
+        };
+        let session = Session::parse(
+            br#"{"context_window": {
+                "used_percentage": 6, "total_input_tokens": 24000, "context_window_size": 1000000
+            }}"#,
+        );
+        let history = [startup, Sample::new(&session, NOW)];
+        let template = "format.context = \"{percent} {graph}[ compacts in {eta}]\"";
+        for (setting, expected) in [
+            ("context.compact_window = \"400k\"", "6% ▁"),
+            ("context.compact_window = \"off\"", "2% ▁"),
+            ("context.scale = \"full\"", "2% ▁"),
+        ] {
+            let config = context_config(&format!("{setting}\n{template}"));
+            let env = Env {
+                session: &session,
+                config: &config,
+                now: Some(NOW),
+                history: &history,
+                branch: None,
+                home: None,
+            };
+            assert_eq!(all(&env).remove(0).text(), expected, "{setting}");
+        }
+    }
+
+    #[test]
+    fn shows_the_context_without_values_its_template_does_not_need() {
+        let no_size =
+            r#"{"context_window": {"used_percentage": 34, "total_input_tokens": 337000}}"#;
+        let template = "format.context = \"ctx {compact_percent}[ {percent} {bar}]\"";
+        assert_eq!(
+            context_text(&format!("context.scale = \"full\"\n{template}"), no_size).as_deref(),
+            Some("ctx 34%")
+        );
+        // A value outside brackets still needs to be there.
+        assert_eq!(context_text("context.scale = \"full\"", no_size), None);
+        let no_tokens =
+            r#"{"context_window": {"used_percentage": 34, "context_window_size": 1000000}}"#;
+        for window in ["400k", "off"] {
+            let config = format!(
+                "context.compact_window = \"{window}\"\nformat.context = \"ctx[ {{percent}}][ {{bar}}]\""
+            );
+            let segment = draw(no_tokens, &context_config(&config)).pop();
+            assert_eq!(
+                segment.as_ref().map(|s| s.text()).as_deref(),
+                Some("ctx"),
+                "{window}"
+            );
+            // Claude Code's percentage still sets the color: 34% is low.
+            assert_eq!(segment.unwrap().style(), style("green"), "{window}");
+        }
     }
 
     #[test]

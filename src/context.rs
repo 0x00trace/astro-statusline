@@ -23,7 +23,8 @@ pub struct Usage {
 
 impl Usage {
     /// `used` is Claude Code's `used_percentage`, `tokens` the tokens in the context window, and
-    /// `size` the most it holds. Any of them can be missing.
+    /// `size` the most it holds. Any of them can be missing. Without the percentage nothing is
+    /// counted, as before the first response, when Claude Code sends 0 tokens and no percentage.
     pub fn new(
         used: Option<f64>,
         tokens: Option<u64>,
@@ -31,6 +32,7 @@ impl Usage {
         setting: CompactWindow,
     ) -> Usage {
         let size = size.filter(|&size| size > 0);
+        let tokens = tokens.filter(|_| used.is_some());
         let full = tokens.zip(size).map(|(tokens, size)| share(tokens, size));
         let (compact, window) = match setting {
             CompactWindow::Off => (full, None),
@@ -165,6 +167,11 @@ mod tests {
         assert_eq!(no_tokens.window, None);
         let no_size = Usage::new(Some(50.0), Some(1_000), None, AUTO);
         assert_eq!((no_size.full, no_size.window), (None, None));
+        // Before the first response there's no percentage, and nothing counts on any setting.
+        for setting in [AUTO, CompactWindow::Off, CompactWindow::Tokens(400_000)] {
+            let startup = Usage::new(None, Some(0), Some(1_000_000), setting);
+            assert_eq!((startup.compact, startup.full), (None, None), "{setting}");
+        }
         // A size of 0 is no size.
         assert_eq!(usage(50.0, 1_000, 0, AUTO).full, None);
     }

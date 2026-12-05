@@ -242,9 +242,11 @@ impl Doc {
             (Shape::List, _) => Some(format!("{text} isn't a list; write it as [50, 80]")),
             (Shape::Text, item) if item.is_str() => field.value(&text).err(),
             (Shape::Text, _) => Some(format!("{text} isn't text; put it in quotes")),
-            (Shape::TextOrInteger, item) if item.is_str() || item.is_integer() => {
-                field.value(&text).err()
+            // An integer is checked by its value, so 0x61A80 reads as the config file reads it.
+            (Shape::TextOrInteger, Item::Value(Value::Integer(number))) => {
+                field.value(&number.value().to_string()).err()
             }
+            (Shape::TextOrInteger, item) if item.is_str() => field.value(&text).err(),
             (Shape::TextOrInteger, _) => Some(format!("{text} isn't text or a whole number")),
         };
         Shown {

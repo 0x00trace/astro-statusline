@@ -469,7 +469,11 @@ fn draw_fields(frame: &mut Frame, app: &App, area: Rect, section: Section, focus
     {
         let names = kind.placeholders();
         let height = (names.len() as u16 + 2).min(area.bottom().saturating_sub(row));
-        let popup = Rect::new(area.x + LABEL_WIDTH as u16 + 3, row, 16, height);
+        let x = area.x + LABEL_WIDTH as u16 + 3;
+        // Wide enough for the longest " {name}" inside the border, and for the title.
+        let longest = names.iter().map(|name| name.len() as u16 + 3).max();
+        let width = (longest.unwrap_or(0).max(14) + 2).min(area.right().saturating_sub(x));
+        let popup = Rect::new(x, row, width, height);
         let items: Vec<Line> = names
             .iter()
             .enumerate()

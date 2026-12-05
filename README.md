@@ -366,8 +366,10 @@ ctx ███░┃░░░░░ 34% of 1M · 84% of 400k
 
 - `"auto"`, the default, works it out from what Claude Code sends. Claude Code doesn't send the
   window, but its percentage and the token count place it, and this takes the roundest number that
-  fits. The percentage is rounded, so early in a session the window can be a little off, such as
-  `165k` for `167k`; it settles as the context fills.
+  fits. The percentage is a whole number, so the window can be off while little is used: a 400k window
+  reads right from 5% used, and may read `300k` or `500k` before that. A window that isn't a round
+  number takes longer, such as `165k` for `167k` at 30%. At 100%, which Claude Code doesn't count
+  past, it can't tell, so the marker and `{compact_at}` leave out the last update before auto-compact.
 - A number of tokens, such as `400000` or `"400k"`, sets it. Set it for a window that isn't a round
   number, or for Claude Code before 2.1.337, which counts the percentage against the whole window.
 - `"off"` counts everything against the whole window, as with auto-compact off.

@@ -30,6 +30,24 @@ pub struct Session {
     /// Present only while the session is in a worktree session, as `claude -w` starts.
     #[serde(default, deserialize_with = "lenient")]
     pub worktree: Option<Worktree>,
+    /// The current branch's open pull request, or GitLab merge request. Present only while one is
+    /// found.
+    #[serde(default, deserialize_with = "lenient")]
+    pub pr: Option<PullRequest>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct PullRequest {
+    #[serde(default, deserialize_with = "lenient")]
+    pub number: Option<u64>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub url: Option<String>,
+    /// `approved`, `pending`, `changes_requested`, or `draft`. Can be absent while `pr` is there.
+    #[serde(default, deserialize_with = "lenient")]
+    pub review_state: Option<String>,
+    /// `mr` for a GitLab merge request, absent for a GitHub pull request.
+    #[serde(default, deserialize_with = "lenient")]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -267,6 +285,24 @@ mod tests {
             Session::parse(br#"{"worktree": {"name": "", "branch": "b"}, "workspace": {}}"#);
         assert_eq!(nameless.worktree(), None);
         assert_eq!(Session::parse(b"{}").worktree(), None);
+    }
+
+    #[test]
+    fn reads_the_pull_request() {
+        let session = Session::parse(
+            br#"{"pr": {"number": 1234, "url": "https://github.com/a/b/pull/1234",
+                        "review_state": "pending"}}"#,
+        );
+        let pr = session.pr.unwrap();
+        assert_eq!(pr.number, Some(1234));
+        assert_eq!(pr.url.as_deref(), Some("https://github.com/a/b/pull/1234"));
+        assert_eq!(pr.review_state.as_deref(), Some("pending"));
+        assert_eq!(pr.kind, None);
+        assert!(Session::parse(br#"{"pr": null}"#).pr.is_none());
+        let odd = Session::parse(br#"{"pr": {"number": -1, "kind": 7}}"#)
+            .pr
+            .unwrap();
+        assert!(odd.number.is_none() && odd.kind.is_none());
     }
 
     #[test]

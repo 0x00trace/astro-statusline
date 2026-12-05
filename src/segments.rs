@@ -30,6 +30,7 @@ pub enum Kind {
     Repo,
     Branch,
     Worktree,
+    Pr,
     Context,
     FiveHour,
     SevenDay,
@@ -83,7 +84,7 @@ const RATE_LIMIT: &[&str] = &[
 ];
 
 /// Every segment, in the default display order, each at its `Kind`'s place.
-pub const SPECS: [Spec; 9] = [
+pub const SPECS: [Spec; 10] = [
     Spec {
         kind: Kind::Model,
         name: "model",
@@ -142,6 +143,18 @@ pub const SPECS: [Spec; 9] = [
         priority: 65,
         style: "bright_magenta",
         template: "wt {name}",
+        measure: Measure::Text,
+        shown: false,
+    },
+    Spec {
+        kind: Kind::Pr,
+        name: "pr",
+        label: "Pull request",
+        placeholders: &["number", "review_state", "kind", "url"],
+        history: &[],
+        priority: 55,
+        style: "bright_cyan",
+        template: "PR #{number}[ {review_state}]",
         measure: Measure::Text,
         shown: false,
     },
@@ -451,6 +464,19 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             });
             (text?, None)
         }
+        Kind::Pr => {
+            let pr = session.pr.as_ref()?;
+            let number = pr.number?;
+            let filled = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+            let text = template.render(|key| match key {
+                "number" => Some(number.to_string()),
+                "review_state" => filled(&pr.review_state),
+                "kind" => filled(&pr.kind),
+                "url" => filled(&pr.url),
+                _ => None,
+            });
+            (text?, None)
+        }
         Kind::Context => {
             let window = session.context_window.as_ref()?;
             // The segment is about Claude Code's percentage, so it waits for one, whatever scale it
@@ -727,6 +753,11 @@ mod tests {
             "repo": {"host": "github.com", "owner": "me", "name": "proj"}
         },
         "worktree": {"name": "my-feature", "branch": "worktree-my-feature", "original_branch": "main"},
+        "pr": {
+            "number": 1234,
+            "url": "https://github.com/me/proj/pull/1234",
+            "review_state": "pending"
+        },
         "context_window": {
             "used_percentage": 8,
             "total_input_tokens": 16000,
@@ -866,7 +897,12 @@ mod tests {
         // Usage high enough that both limits are on pace to run out, and a session long enough
         // to have a cost rate.
         // A context window of 1M with a smaller auto-compact window, 400k, for {compact_at}.
+        // A merge request, for {kind}.
         let input = FULL
+            .replace(
+                "\"review_state\": \"pending\"",
+                "\"review_state\": \"pending\", \"kind\": \"mr\"",
+            )
             .replace("23.5", "90")
             .replace("45000", "3600000")
             .replace("16000", "32000")
@@ -1235,6 +1271,31 @@ mod tests {
     }
 
     #[test]
+    fn shows_the_open_pull_request() {
+        let text = |template, input| text_with(Kind::Pr, template, input);
+        assert_eq!(
+            text("{number} {review_state}", FULL).as_deref(),
+            Some("1234 pending")
+        );
+        assert_eq!(
+            text("{url}", FULL).as_deref(),
+            Some("https://github.com/me/proj/pull/1234")
+        );
+        let pr = crate::config::parse("segments = [\"pr\"]").unwrap();
+        let shown: Vec<String> = draw(FULL, &pr).iter().map(|s| s.text()).collect();
+        assert_eq!(shown, ["PR #1234 pending"]);
+        // A GitLab merge request.
+        let mr = r#"{"pr": {"number": 7, "review_state": "approved", "kind": "mr"}}"#;
+        assert_eq!(text("{kind} !{number}", mr).as_deref(), Some("mr !7"));
+        // Without the kind or the review state, what's in brackets goes and the number stays.
+        let template = "[{kind} ]#{number}[ {review_state}]";
+        assert_eq!(text(template, FULL).as_deref(), Some("#1234 pending"));
+        let bare = r#"{"pr": {"number": 7}}"#;
+        assert_eq!(text(template, bare).as_deref(), Some("#7"));
+        assert_eq!(text("#{number} {review_state}", bare), None);
+    }
+
+    #[test]
     fn leaves_out_segments_without_data() {
         assert!(texts("{}").is_empty());
         assert_eq!(texts(r#"{"cwd": "/"}"#), Vec::<String>::new());
@@ -1245,9 +1306,12 @@ mod tests {
             "cost": {}
         }"#;
         assert_eq!(texts(early), ["7d 3%"]);
-        let extras = crate::config::parse("segments = [\"repo\", \"worktree\"]").unwrap();
+        let extras = crate::config::parse("segments = [\"repo\", \"worktree\", \"pr\"]").unwrap();
         for input in [
             "{}",
+            r#"{"pr": null}"#,
+            r#"{"pr": {"url": "https://github.com/a/b/pull/1", "review_state": "draft"}}"#,
+            r#"{"pr": {"number": "12"}}"#,
             r#"{"workspace": {"current_dir": "/a"}}"#,
             r#"{"worktree": null, "workspace": {"repo": null, "git_worktree": null}}"#,
             r#"{"worktree": {"branch": "b"}, "workspace": {"repo": {"host": "h", "owner": "o"}}}"#,

@@ -52,7 +52,8 @@ const NEAR_THE_LIMITS: &str = r#"{
         "five_hour": {"used_percentage": 96, "resets_at": 1800001800},
         "seven_day": {"used_percentage": 83, "resets_at": 1800172800}
     },
-    "cost": {"total_cost_usd": 14.2, "total_duration_ms": 14400000}
+    "cost": {"total_cost_usd": 14.2, "total_duration_ms": 14400000},
+    "pr": {"number": 1234, "url": "https://github.com/you/my-project/pull/1234", "review_state": "changes_requested"}
 }"#;
 
 // A worktree session that `claude -w my-feature` started.
@@ -65,6 +66,7 @@ const IN_A_WORKTREE: &str = r#"{
         "git_worktree": "my-feature", "repo": {"host": "github.com", "owner": "you", "name": "my-project"}
     },
     "worktree": {"name": "my-feature", "branch": "worktree-my-feature", "original_branch": "main"},
+    "pr": {"number": 1240, "url": "https://github.com/you/my-project/pull/1240", "review_state": "pending"},
     "context_window": {"used_percentage": 42, "total_input_tokens": 168000, "context_window_size": 1000000},
     "rate_limits": {
         "five_hour": {"used_percentage": 35, "resets_at": 1800007200},
@@ -308,7 +310,7 @@ mod tests {
     }
 
     #[test]
-    fn draws_the_repository_and_worktree_where_a_session_has_them() {
+    fn draws_the_repository_worktree_and_pull_request_where_a_session_has_them() {
         let config = config::parse("segments = [\"repo\", \"worktree\"]").unwrap();
         let line = |index: usize| {
             let lines = lines(&config, &SCENARIOS[index], 200);
@@ -316,6 +318,13 @@ mod tests {
         };
         assert_eq!(line(0), "you/my-project");
         assert_eq!(line(5), "you/my-project │ wt my-feature");
+        let pr = config::parse("segments = [\"pr\"]").unwrap();
+        let pr_line =
+            |index: usize| plain(&to_line(&lines(&pr, &SCENARIOS[index], 200).join("\n")));
+        assert_eq!(pr_line(2), "PR #1234 changes_requested");
+        assert_eq!(pr_line(5), "PR #1240 pending");
+        // Mid-session is on main, with no pull request.
+        assert_eq!(pr_line(0), "");
         // Outside git there's no repository or worktree.
         assert_eq!(line(6), "");
     }

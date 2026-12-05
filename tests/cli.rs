@@ -144,6 +144,28 @@ fn shows_the_worktree_and_repository_only_while_claude_code_sends_them() {
 }
 
 #[test]
+fn shows_the_pull_request_only_while_claude_code_sends_it() {
+    let config = "segments = [\"model\", \"pr\"]";
+    let draw = |input: &[u8]| run_with_config(Some(config), input, &[("NO_COLOR", "1")]);
+    for input in [
+        &br#"{"model": {"display_name": "Opus"}}"#[..],
+        br#"{"model": {"display_name": "Opus"}, "pr": null}"#,
+        br#"{"model": {"display_name": "Opus"}, "pr": {"review_state": "draft"}}"#,
+    ] {
+        let out = draw(input);
+        assert_eq!(out.stdout, "Opus\n");
+        assert_eq!(out.stderr, "");
+    }
+    let out = draw(
+        br#"{"model": {"display_name": "Opus"},
+            "pr": {"number": 1234, "url": "https://github.com/anthropics/claude-code/pull/1234",
+                   "review_state": "pending"}}"#,
+    );
+    assert_eq!(out.stdout, "Opus │ PR #1234 pending\n");
+    assert_eq!(out.stderr, "");
+}
+
+#[test]
 fn drops_segments_in_the_configured_order() {
     let input = br#"{"model": {"display_name": "Opus"}, "cwd": "/home/me/project",
         "cost": {"total_cost_usd": 1.5}}"#;

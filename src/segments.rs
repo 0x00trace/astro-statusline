@@ -65,6 +65,9 @@ pub struct Spec {
     pub placeholders: &'static [&'static str],
     /// The placeholders that need the session's history.
     pub history: &'static [&'static str],
+    /// The placeholders `segment` fills whenever the segment shows. The rest can be missing, which
+    /// hides the whole segment unless they're in a `[ ]` group.
+    pub always: &'static [&'static str],
     /// Where it stands when a row is too wide: lower drops first, unless `drop_order` says
     /// otherwise.
     pub priority: u8,
@@ -111,6 +114,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Model",
         placeholders: &["name"],
         history: &[],
+        always: &["name"],
         priority: 90,
         style: "cyan",
         template: "{name}",
@@ -131,6 +135,7 @@ pub const SPECS: [Spec; 14] = [
             "version",
         ],
         history: &[],
+        always: &[],
         // Between the repository and the 7-day limit: the effort and fast mode say more than the
         // repository, which the directory usually names already.
         priority: 47,
@@ -145,6 +150,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Directory",
         placeholders: &["name"],
         history: &[],
+        always: &["name"],
         priority: 80,
         style: "blue",
         template: "{name}",
@@ -157,6 +163,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Repository",
         placeholders: &["host", "owner", "name"],
         history: &[],
+        always: &["name"],
         // Ahead of the rest but cost: the directory usually names the repository already.
         priority: 45,
         style: "bright_blue",
@@ -170,6 +177,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Branch",
         placeholders: &["branch"],
         history: &[],
+        always: &["branch"],
         priority: 70,
         style: "magenta",
         template: "{branch}",
@@ -182,6 +190,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Worktree",
         placeholders: &["name", "branch", "original_branch"],
         history: &[],
+        always: &["name"],
         priority: 65,
         style: "bright_magenta",
         template: "wt {name}",
@@ -194,6 +203,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Pull request",
         placeholders: &["number", "review_state", "kind", "url"],
         history: &[],
+        always: &["number"],
         priority: 55,
         style: "bright_cyan",
         template: "PR #{number}[ {review_state}]",
@@ -217,6 +227,7 @@ pub const SPECS: [Spec; 14] = [
         ],
         // The context's eta comes from how fast it filled.
         history: &["graph", "eta"],
+        always: &[],
         // Last to drop.
         priority: 100,
         style: "usage",
@@ -231,6 +242,7 @@ pub const SPECS: [Spec; 14] = [
         placeholders: RATE_LIMIT,
         // A rate limit's eta comes from its reset time.
         history: &["graph"],
+        always: &["percent"],
         priority: 60,
         style: "usage",
         template: "5h {percent}",
@@ -244,6 +256,7 @@ pub const SPECS: [Spec; 14] = [
         label: "7-day limit",
         placeholders: RATE_LIMIT,
         history: &["graph"],
+        always: &["percent"],
         priority: 50,
         style: "usage",
         template: "7d {percent}",
@@ -256,6 +269,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Spend limit",
         placeholders: SPEND_LIMIT,
         history: &["graph"],
+        always: &["percent"],
         // Between the pull request and the 5-hour limit: past it, the gateway stops the session.
         priority: 57,
         style: "usage",
@@ -270,6 +284,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Cost",
         placeholders: &["usd", "rate", "graph", "added", "removed", "api_time"],
         history: &["graph"],
+        always: &["usd"],
         priority: 40,
         style: "dim",
         template: "{usd}",
@@ -282,6 +297,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Prompt cache",
         placeholders: &["state", "expires_in", "ttl", "hit_ratio"],
         history: &[],
+        always: &[],
         // Ahead of the rest but cost.
         priority: 42,
         style: "bright_green",
@@ -295,6 +311,7 @@ pub const SPECS: [Spec; 14] = [
         label: "Vim mode",
         placeholders: &["mode"],
         history: &[],
+        always: &["mode"],
         // After the directory: with Claude Code's own indicator hidden, it's the only place the
         // mode shows.
         priority: 85,
@@ -431,6 +448,11 @@ impl Kind {
     /// The placeholders this segment's format template can use. `segment` fills each one.
     pub fn placeholders(self) -> &'static [&'static str] {
         self.spec().placeholders
+    }
+
+    /// Whether the segment fills this placeholder whenever it shows, so it needs no `[ ]` group.
+    pub fn always_has(self, placeholder: &str) -> bool {
+        self.spec().always.contains(&placeholder)
     }
 
     /// When the line is too wide, lower priorities are dropped first, unless the config's
@@ -950,6 +972,15 @@ fn usage_style(used: f64, colors: &Colors, [medium, high]: [u8; 2]) -> &Style {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn says_only_its_own_placeholders_are_always_there() {
+        for spec in &SPECS {
+            for name in spec.always {
+                assert!(spec.placeholders.contains(name), "{}: {name}", spec.name);
+            }
+        }
+    }
+
     use super::*;
     use crate::style::Style;
 

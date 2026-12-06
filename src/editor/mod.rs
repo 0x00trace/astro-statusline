@@ -233,6 +233,25 @@ struct Edit {
     placeholders: Option<usize>,
 }
 
+/// Whether a template ending in `before` is inside an open `[` group. A doubled bracket or brace
+/// is a literal one, and a placeholder's name is skipped.
+fn in_group(before: &[char]) -> bool {
+    let mut open = false;
+    let mut chars = before.iter().peekable();
+    while let Some(&c) = chars.next() {
+        match c {
+            '[' | ']' | '{' | '}' if chars.peek() == Some(&&c) => {
+                chars.next();
+            }
+            '[' => open = true,
+            ']' => open = false,
+            '{' => while chars.next().is_some_and(|&c| c != '}') {},
+            _ => {}
+        }
+    }
+    open
+}
+
 /// One line of text and a cursor, counted in characters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Input {
@@ -258,6 +277,36 @@ impl Input {
             self.chars.insert(self.cursor, c);
             self.cursor += 1;
         }
+    }
+
+    /// Inserts `{name}` at the cursor, in a `[ ]` group unless the segment always has it or the
+    /// cursor is already inside one, so a missing value doesn't hide the whole segment. Spaces
+    /// before the cursor go inside the group, so a missing value leaves none behind, and after a
+    /// placeholder, a closing bracket, a letter or a digit the group starts with one. Beside a
+    /// literal bracket it goes in bare, since a group there would take the bracket in.
+    fn insert_placeholder(&mut self, name: &str, always: bool) {
+        let before = &self.chars[..self.cursor];
+        let bare = format!("{{{name}}}");
+        let spaces = before
+            .iter()
+            .rev()
+            .take_while(|c| c.is_whitespace())
+            .count();
+        let start = self.cursor - spaces;
+        let previous = start.checked_sub(1).map(|i| self.chars[i]);
+        // The template reads a bracket beside a doubled one as part of its run, so a group right
+        // after a `[` or right before a `]` would take the literal bracket in.
+        let touches = previous == Some('[') || self.chars.get(self.cursor) == Some(&']');
+        if always || in_group(before) || touches {
+            return self.insert(&bare);
+        }
+        let gap: String = match previous {
+            _ if spaces > 0 => self.chars.drain(start..self.cursor).collect(),
+            Some(c) if c == '}' || c == ']' || c.is_alphanumeric() => " ".to_string(),
+            _ => String::new(),
+        };
+        self.cursor = start;
+        self.insert(&format!("[{gap}{bare}]"));
     }
 
     /// Handles an editing key, returning whether it was one.
@@ -664,7 +713,11 @@ impl App {
                 edit.placeholders = Some((i + 1).min(placeholders.len() - 1));
             }
             (Some(i), KeyCode::Enter) => {
-                edit.input.insert(&format!("{{{}}}", placeholders[i]));
+                let always = match edit.field {
+                    Field::Template(kind) => kind.always_has(placeholders[i]),
+                    _ => true,
+                };
+                edit.input.insert_placeholder(placeholders[i], always);
                 edit.placeholders = None;
             }
             (Some(_), KeyCode::Esc | KeyCode::Tab) => edit.placeholders = None,

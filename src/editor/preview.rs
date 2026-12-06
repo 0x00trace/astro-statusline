@@ -16,8 +16,8 @@ const NOW: i64 = 1_800_000_000;
 /// A session to draw the preview from.
 pub struct Scenario {
     pub name: &'static str,
-    session: &'static str,
-    branch: Option<&'static str>,
+    pub(super) session: &'static str,
+    pub(super) branch: Option<&'static str>,
 }
 
 // Mid-session and near the limits have a 1M context window that auto-compacts at 400k, which

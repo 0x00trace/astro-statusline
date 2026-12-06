@@ -282,7 +282,8 @@ impl Input {
     /// Inserts `{name}` at the cursor, in a `[ ]` group unless the segment always has it or the
     /// cursor is already inside one, so a missing value doesn't hide the whole segment. Spaces
     /// before the cursor go inside the group, so a missing value leaves none behind, and after a
-    /// placeholder, a bracket or a letter the group starts with one.
+    /// placeholder, a closing bracket, a letter or a digit the group starts with one. Beside a
+    /// literal bracket it goes in bare, since a group there would take the bracket in.
     fn insert_placeholder(&mut self, name: &str, always: bool) {
         let before = &self.chars[..self.cursor];
         let bare = format!("{{{name}}}");

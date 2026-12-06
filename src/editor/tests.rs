@@ -524,6 +524,15 @@ fn moves_the_space_before_a_placeholder_into_its_brackets() {
         f.app.doc.get(Field::Template(Kind::Cost)).text,
         "[{rate}]{usd}[ {added}]"
     );
+    // After punctuation, no space is added: {branch} after a slash reads "foo/main".
+    f.open(Section::Segment(Kind::Worktree))
+        .press(&[KeyCode::Enter])
+        .typing("/")
+        .press(&[KeyCode::Tab, KeyCode::Down, KeyCode::Enter, KeyCode::Enter]);
+    assert_eq!(
+        f.app.doc.get(Field::Template(Kind::Worktree)).text,
+        "wt {name}/[{branch}]"
+    );
 }
 
 #[test]
@@ -552,15 +561,18 @@ fn inserts_a_placeholder_bare_inside_an_open_group() {
         f.app.doc.get(Field::Template(Kind::Pr)).text,
         "PR #{number}[ {review_state}] [{kind}]"
     );
-    // A doubled bracket is a literal one, not a group.
+    // A doubled bracket is a literal one, not a group. The template reads a bracket beside it as
+    // part of its run, so a group there would take the literal bracket in: it goes in bare.
     f.open(Section::Segment(Kind::Pr))
         .press(&[KeyCode::Enter])
         .typing(" [[")
         .press(&[KeyCode::Tab, KeyCode::Down, KeyCode::Down, KeyCode::Enter])
-        .press(&[KeyCode::Enter]);
+        .typing("]]")
+        .press(&[KeyCode::Left, KeyCode::Left, KeyCode::Tab, KeyCode::Down])
+        .press(&[KeyCode::Enter, KeyCode::Enter]);
     assert_eq!(
         f.app.doc.get(Field::Template(Kind::Pr)).text,
-        "PR #{number}[ {review_state}] [{kind}] [[[ {kind}]"
+        "PR #{number}[ {review_state}] [{kind}] [[{kind}{review_state}]]"
     );
     assert!(config::parse(&f.app.doc.text()).is_ok());
 }

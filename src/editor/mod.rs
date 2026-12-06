@@ -280,30 +280,31 @@ impl Input {
     }
 
     /// Inserts `{name}` at the cursor, in a `[ ]` group unless the segment always has it or the
-    /// cursor is already inside one, so a missing value doesn't hide the whole segment. The space
-    /// before the cursor goes inside the group, so a missing value leaves none behind.
+    /// cursor is already inside one, so a missing value doesn't hide the whole segment. Spaces
+    /// before the cursor go inside the group, so a missing value leaves none behind, and after a
+    /// placeholder, a bracket or a letter the group starts with one.
     fn insert_placeholder(&mut self, name: &str, always: bool) {
         let before = &self.chars[..self.cursor];
         let bare = format!("{{{name}}}");
-        if always || in_group(before) {
-            return self.insert(&bare);
-        }
-        if before.is_empty() {
-            return self.insert(&format!("[{bare}]"));
-        }
         let spaces = before
             .iter()
             .rev()
             .take_while(|c| c.is_whitespace())
             .count();
-        let gap: String = match spaces {
-            0 => " ".to_string(),
-            _ => self
-                .chars
-                .drain(self.cursor - spaces..self.cursor)
-                .collect(),
+        let start = self.cursor - spaces;
+        let previous = start.checked_sub(1).map(|i| self.chars[i]);
+        // The template reads a bracket beside a doubled one as part of its run, so a group right
+        // after a `[` or right before a `]` would take the literal bracket in.
+        let touches = previous == Some('[') || self.chars.get(self.cursor) == Some(&']');
+        if always || in_group(before) || touches {
+            return self.insert(&bare);
+        }
+        let gap: String = match previous {
+            _ if spaces > 0 => self.chars.drain(start..self.cursor).collect(),
+            Some(c) if c == '}' || c == ']' || c.is_alphanumeric() => " ".to_string(),
+            _ => String::new(),
         };
-        self.cursor -= spaces;
+        self.cursor = start;
         self.insert(&format!("[{gap}{bare}]"));
     }
 

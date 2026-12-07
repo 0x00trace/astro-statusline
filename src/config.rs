@@ -33,7 +33,8 @@ segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
 # order: cost, cache, repo, session, seven_day, pr, spend_limit, five_hour, worktree, branch,
-# directory, vim, model, and context last.
+# directory, vim, model, and context last. Each leaves out its [ ] groups, last first, before it
+# drops.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -77,8 +78,9 @@ spend_limit = [50, 80]
 # always shows.
 [show_from]
 
-# The most columns a segment may take, cut short with … beyond, such as branch = 20. A segment
-# not named here takes what it needs.
+# The most columns a segment may take, such as branch = 20. Past it, the segment leaves out its
+# [ ] groups, last first, and is cut short with … if that isn't enough. A segment not named here
+# takes what it needs.
 [max_width]
 
 [format]

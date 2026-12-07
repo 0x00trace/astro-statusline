@@ -542,7 +542,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
             })?;
             // No one value stands for the session, so the segment shows once it draws something
             // more than the spaces a template pads it with.
-            if text.iter().all(|(text, _)| text.trim().is_empty()) {
+            if text.iter().all(|(text, ..)| text.trim().is_empty()) {
                 return None;
             }
             (text, None)
@@ -775,7 +775,7 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                     .map(|ratio| percent(ratio * 100.0)),
                 _ => None,
             })?;
-            if text.iter().all(|(text, _)| text.trim().is_empty()) {
+            if text.iter().all(|(text, ..)| text.trim().is_empty()) {
                 return None;
             }
             (text, None)
@@ -799,9 +799,9 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
     let base = resolve(colors.get(kind));
     // A placeholder's style keeps the segment's background unless it sets its own, so a segment
     // on a background stays on it throughout.
-    let pieces = text.into_iter().map(|(text, style)| {
+    let pieces = text.into_iter().map(|(text, style, group)| {
         let style = style.map_or_else(|| base.clone(), |style| resolve(style).over(&base));
-        (text, style)
+        (text, style, group)
     });
     let segment = Segment::from_pieces(pieces, config.priority(kind));
     let link = if config.links {

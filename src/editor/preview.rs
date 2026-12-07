@@ -182,8 +182,8 @@ pub fn lines(config: &Config, scenario: &Scenario, columns: usize) -> Vec<String
     segments::lines(&env, Some(columns), true)
 }
 
-/// A made-up history for graphs and predictions: half an hour of steady growth up to the
-/// session's current values.
+/// A made-up history for graphs and predictions: half an hour of growth up to the session's
+/// current values.
 fn history(session: &Session) -> Vec<Sample> {
     const SAMPLES: i64 = 12;
     let now = Sample::new(session, NOW);
@@ -191,6 +191,13 @@ fn history(session: &Session) -> Vec<Sample> {
         .map(|i| {
             let share = 0.1 + 0.9 * i as f64 / (SAMPLES - 1) as f64;
             let scale = |value: Option<f64>| value.map(|value| value * share);
+            // The context grows unevenly too, as reads and tool output come and go, so {growth}
+            // draws like a real session: these are what each of the 11 updates after the first
+            // added. The percentage and tokens keep the same share, so the auto-compact window they
+            // place stays put.
+            let reads = [1.0, 0.2, 0.8, 0.3, 0.6, 0.9, 0.1, 0.4, 0.7, 0.3, 0.5];
+            let read: f64 = reads[..i as usize].iter().sum::<f64>() / reads.iter().sum::<f64>();
+            let context_share = 0.1 + 0.9 * read;
             // The cost graph shows how much each update added, so steady growth would draw every
             // cell full; spending that varies draws like a real session.
             let wave = [
@@ -199,11 +206,11 @@ fn history(session: &Session) -> Vec<Sample> {
             let spent: f64 = wave[..=i as usize].iter().sum::<f64>() / wave.iter().sum::<f64>();
             Sample {
                 t: NOW - 150 * (SAMPLES - 1 - i),
-                context: scale(now.context),
+                context: now.context.map(|context| context * context_share),
                 // Truncated, as tokens are whole.
                 context_tokens: now
                     .context_tokens
-                    .map(|tokens| (tokens as f64 * share) as u64),
+                    .map(|tokens| (tokens as f64 * context_share) as u64),
                 context_size: now.context_size,
                 five_hour: scale(now.five_hour),
                 seven_day: scale(now.seven_day),
@@ -334,7 +341,7 @@ mod tests {
         };
         assert_eq!(
             line(0),
-            "Opus 5.5 │ my-project │ main │ ctx 42% ▂▂▂▃▃▃▄▄ │ 5h 35% │ 7d 18% │ $1.23"
+            "Opus 5.5 │ my-project │ main │ ctx 42% ▂▂▃▃▃▃▄▄ │ 5h 35% │ 7d 18% │ $1.23"
         );
         assert!(!line(1).contains("ctx"), "{}", line(1));
         assert!(line(2).contains("⚠"), "{}", line(2));

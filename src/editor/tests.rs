@@ -759,7 +759,7 @@ fn previews_and_applies_a_preset() {
     f.press(&[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     let screen = f.screen(110, 30);
     assert!(screen.contains("Opus 5.5 · my-project · main"), "{screen}");
-    assert!(screen.contains("42% ▂▂▂▃▃▃▄▄ full in 42m"), "{screen}");
+    assert!(screen.contains("42% ▂▂▃▃▃▃▄▄ full in 46m"), "{screen}");
     assert!(!f.app.dirty());
     f.press(&[KeyCode::Enter]);
     assert!(f.app.dirty());

@@ -218,6 +218,7 @@ pub const SPECS: [Spec; 14] = [
             "percent",
             "bar",
             "graph",
+            "growth",
             "eta",
             "tokens",
             "size",
@@ -226,7 +227,7 @@ pub const SPECS: [Spec; 14] = [
             "full_percent",
         ],
         // The context's eta comes from how fast it filled.
-        history: &["graph", "eta"],
+        history: &["graph", "growth", "eta"],
         always: &[],
         // Last to drop.
         priority: 100,
@@ -641,6 +642,8 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 "percent" => shown.map(percent),
                 "bar" => shown.and_then(|shown| graph::bar(shown, mark, &config.bar)),
                 "graph" => graph(env, |s| past(s).percent(scale), Scale::Percent),
+                // How many tokens each change in the context added, the same on either scale.
+                "growth" => window.total_input_tokens.and_then(|_| growth(env)),
                 // When auto-compact starts, or the window fills without it.
                 "eta" => env.now.and_then(|now| {
                     let samples: Vec<_> =
@@ -929,6 +932,22 @@ fn rate_limit<'a>(
 fn graph(env: &Env, value: impl Fn(&Sample) -> Option<f64>, scale: Scale) -> Option<String> {
     let values: Vec<f64> = env.history.iter().filter_map(value).collect();
     graph::sparkline(&values, scale, &env.config.graph)
+}
+
+/// How many tokens each change in the context added. An update without a percentage is skipped:
+/// Claude Code sends 0 tokens and no percentage before the first response and right after a
+/// compaction, which would draw as the whole context arriving at once. So is a repeat of the same
+/// count, from an update where only another value changed, such as the cost, so it can't push the
+/// turns that filled the context out of view.
+fn growth(env: &Env) -> Option<String> {
+    let mut tokens: Vec<f64> = env
+        .history
+        .iter()
+        .filter_map(|s| s.context.and(s.context_tokens))
+        .map(|tokens| tokens as f64)
+        .collect();
+    tokens.dedup();
+    graph::sparkline(&tokens, Scale::Increase, &env.config.graph)
 }
 
 /// A duration in seconds, which callers have checked is a finite number not below zero.
@@ -1322,6 +1341,58 @@ mod tests {
             home: None,
         });
         assert_eq!(segments[0].text(), "80% ▁▇");
+    }
+
+    #[test]
+    fn graphs_how_many_tokens_each_change_in_the_context_added() {
+        let config = with_template(Kind::Context, "{percent}[ {growth}]");
+        let session = Session::parse(
+            br#"{"context_window": {"used_percentage": 30, "total_input_tokens": 120000}}"#,
+        );
+        let tokens = |tokens| Sample {
+            context: Some(tokens as f64 / 4_000.0),
+            context_tokens: Some(tokens),
+            ..Sample::default()
+        };
+        // What Claude Code sends before the first response and right after a compaction.
+        let empty = Sample {
+            context_tokens: Some(0),
+            ..Sample::default()
+        };
+        let draw = |session: &Session, history: &[Sample]| {
+            all(&Env {
+                session,
+                config: &config,
+                now: Some(NOW),
+                history,
+                branch: None,
+                home: None,
+            })
+            .remove(0)
+            .text()
+        };
+        let history = [
+            empty,
+            tokens(100_000),
+            tokens(110_000),
+            // Only another value changed, such as the cost: no cell.
+            tokens(110_000),
+            tokens(180_000),
+            // An update without a token count, from before the history kept them, is skipped.
+            Sample::default(),
+            // Auto-compact: the empty update is skipped, and the drop adds nothing.
+            empty,
+            tokens(50_000),
+            tokens(120_000),
+        ];
+        // 10k, 70k, nothing, and 70k, against the 70k in view. The first response's 100k, after
+        // the empty update, isn't a spike.
+        assert_eq!(draw(&session, &history), "30% ▂█▁█");
+        // Without token counts in the history there's nothing to graph.
+        assert_eq!(draw(&session, &[Sample::default(), empty]), "30%");
+        // Nor without one in the current update, whatever the history holds.
+        let without = Session::parse(br#"{"context_window": {"used_percentage": 30}}"#);
+        assert_eq!(draw(&without, &history), "30%");
     }
 
     #[test]

@@ -27,8 +27,8 @@ enum Piece {
 }
 
 /// Rendered text in order, each piece with the style of the placeholder it came from, if that
-/// placeholder has one.
-pub type Pieces<'t> = Vec<(String, Option<&'t Style>)>;
+/// placeholder has one, and the index of the `[ ]` group it's in, counting from 0, if it's in one.
+pub type Pieces<'t> = Vec<(String, Option<&'t Style>, Option<usize>)>;
 
 impl Template {
     /// Parses `text`, allowing only the placeholders in `allowed`, and the `usage` color in their
@@ -135,13 +135,15 @@ impl Template {
     /// outside any group has no value. An empty value counts as none.
     pub fn render(&self, value: impl Fn(&str) -> Option<String>) -> Option<Pieces<'_>> {
         let mut out = Vec::new();
+        let mut groups = 0;
         for part in &self.0 {
             match part {
                 Part::Piece(piece) => {
-                    out.extend(render_pieces(std::slice::from_ref(piece), &value)?)
+                    out.extend(render_pieces(std::slice::from_ref(piece), None, &value)?)
                 }
                 Part::Group(pieces) => {
-                    out.extend(render_pieces(pieces, &value).unwrap_or_default())
+                    out.extend(render_pieces(pieces, Some(groups), &value).unwrap_or_default());
+                    groups += 1;
                 }
             }
         }
@@ -149,18 +151,19 @@ impl Template {
     }
 }
 
-/// Renders `pieces`, or `None` if any placeholder among them has no value.
+/// Renders `pieces` of `group`, or `None` if any placeholder among them has no value.
 fn render_pieces<'t>(
     pieces: &'t [Piece],
+    group: Option<usize>,
     value: &impl Fn(&str) -> Option<String>,
 ) -> Option<Pieces<'t>> {
     pieces
         .iter()
         .map(|piece| match piece {
-            Piece::Text(text) => Some((text.clone(), None)),
+            Piece::Text(text) => Some((text.clone(), None, group)),
             Piece::Value(name, style) => {
                 let text = value(name).filter(|v| !v.is_empty())?;
-                Some((text, style.as_ref()))
+                Some((text, style.as_ref(), group))
             }
         })
         .collect()
@@ -218,7 +221,7 @@ mod tests {
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| value.to_string())
         })?;
-        Some(pieces.into_iter().map(|(text, _)| text).collect())
+        Some(pieces.into_iter().map(|(text, ..)| text).collect())
     }
 
     #[test]
@@ -229,7 +232,7 @@ mod tests {
         let style = |text: &str| text.parse::<Style>().unwrap();
         let shown: Vec<(&str, Option<Style>)> = pieces
             .iter()
-            .map(|(text, style)| (text.as_str(), style.cloned()))
+            .map(|(text, style, _)| (text.as_str(), style.cloned()))
             .collect();
         assert_eq!(
             shown,
@@ -301,6 +304,40 @@ mod tests {
         assert_eq!(
             render(both, &[("x", "a"), ("eta", "b")]).as_deref(),
             Some("a b")
+        );
+    }
+
+    #[test]
+    fn numbers_the_groups_its_pieces_are_in() {
+        let template = Template::parse("{x}[ {eta}] and[ {resets_in}]", ALLOWED, true).unwrap();
+        let groups = |pieces: Pieces| -> Vec<(String, Option<usize>)> {
+            pieces
+                .into_iter()
+                .map(|(text, _, group)| (text, group))
+                .collect()
+        };
+        let text = |text: &str| text.to_string();
+        assert_eq!(
+            groups(template.render(|name| Some(format!("<{name}>"))).unwrap()),
+            [
+                (text("<x>"), None),
+                (text(" "), Some(0)),
+                (text("<eta>"), Some(0)),
+                (text(" and"), None),
+                (text(" "), Some(1)),
+                (text("<resets_in>"), Some(1)),
+            ]
+        );
+        // A group that's left out keeps its number, so the ones after it keep theirs.
+        let without_eta = template.render(|name| (name != "eta").then(|| format!("<{name}>")));
+        assert_eq!(
+            groups(without_eta.unwrap()),
+            [
+                (text("<x>"), None),
+                (text(" and"), None),
+                (text(" "), Some(1)),
+                (text("<resets_in>"), Some(1)),
+            ]
         );
     }
 

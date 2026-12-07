@@ -1,8 +1,9 @@
 //! Lays segments out as one line of the status line.
 //!
 //! Segment and separator text have their control characters stripped, so a stray escape or newline
-//! in a model name, path, or config can't bleed color or add a row. When the line is too wide, the lowest-priority segments
-//! go first, and a lone segment that still doesn't fit is cut short with an ellipsis.
+//! in a model name, path, or config can't bleed color or add a row. When the line is too wide, the
+//! lowest-priority segment gives up its template's `[ ]` groups, last first, then goes, and so on,
+//! and a lone segment that still doesn't fit is cut short with an ellipsis.
 
 use unicode_width::UnicodeWidthStr;
 
@@ -26,6 +27,9 @@ pub fn max_width(columns: usize, padding: u16) -> usize {
 pub struct Piece {
     pub text: String,
     pub style: Style,
+    /// The `[ ]` group of the template it came from, if any. When the segment needs room, its
+    /// groups go whole, last first, before the segment is cut or dropped.
+    pub group: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +57,7 @@ impl Segment {
     /// A segment drawn in one style.
     #[cfg(test)]
     pub fn new(text: impl Into<String>, style: Style, priority: u8) -> Self {
-        Segment::from_pieces([(text.into(), style)], priority)
+        Segment::from_pieces([(text.into(), style, None)], priority)
     }
 
     /// The style of the segment's first piece.
@@ -62,10 +66,15 @@ impl Segment {
         self.pieces[0].style.clone()
     }
 
-    pub fn from_pieces(pieces: impl IntoIterator<Item = (String, Style)>, priority: u8) -> Self {
+    /// A segment of `(text, style, group)` pieces, `group` being the template's `[ ]` group each
+    /// one is in.
+    pub fn from_pieces(
+        pieces: impl IntoIterator<Item = (String, Style, Option<usize>)>,
+        priority: u8,
+    ) -> Self {
         let pieces = pieces
             .into_iter()
-            .map(|(text, style)| Piece { text, style })
+            .map(|(text, style, group)| Piece { text, style, group })
             .collect();
         Segment {
             pieces,
@@ -104,25 +113,41 @@ impl Segment {
         self.pieces.iter().map(|piece| piece.text.width()).sum()
     }
 
-    /// The segment with control characters stripped, empty pieces dropped, neighbours of the
-    /// same style joined, so each style is turned on once, and cut to its `max_width`.
+    /// The segment with control characters stripped, empty pieces dropped, and fitted to its
+    /// `max_width`: its groups go, last first, and it's cut short only if what's left is still too
+    /// wide.
     fn cleaned(self) -> Segment {
-        let mut pieces: Vec<Piece> = Vec::new();
-        for piece in self.pieces {
-            let text = strip_controls(&piece.text);
-            match pieces.last_mut() {
-                _ if text.is_empty() => {}
-                Some(last) if last.style == piece.style => last.text.push_str(&text),
-                _ => pieces.push(Piece { text, ..piece }),
+        let pieces = self
+            .pieces
+            .into_iter()
+            .map(|piece| Piece {
+                text: strip_controls(&piece.text),
+                ..piece
+            })
+            .filter(|piece| !piece.text.is_empty())
+            .collect();
+        let mut segment = Segment { pieces, ..self };
+        if let Some(max_width) = segment.max_width.map(usize::from) {
+            while segment.width() > max_width && segment.shed() {}
+            if segment.width() > max_width {
+                truncate(&mut segment.pieces, max_width);
             }
         }
-        let mut segment = Segment { pieces, ..self };
-        if let Some(max_width) = segment.max_width.map(usize::from)
-            && segment.width() > max_width
-        {
-            truncate(&mut segment.pieces, max_width);
-        }
         segment
+    }
+
+    /// Leaves out the last `[ ]` group the segment shows. False when it shows none.
+    fn shed(&mut self) -> bool {
+        let Some(last) = self.pieces.iter().filter_map(|piece| piece.group).max() else {
+            return false;
+        };
+        self.pieces.retain(|piece| piece.group != Some(last));
+        true
+    }
+
+    /// Whether the segment draws nothing but spaces, as one whose groups have all gone can.
+    fn is_blank(&self) -> bool {
+        self.pieces.iter().all(|piece| piece.text.trim().is_empty())
     }
 }
 
@@ -207,8 +232,10 @@ pub fn render_row(
             if let Some(url) = link {
                 out.push_str(&url.open());
             }
-            for piece in &segment.pieces {
-                out.push_str(&paint(&piece.text, &piece.style, color));
+            // Neighbours of the same style are drawn together, so each style is turned on once.
+            for run in segment.pieces.chunk_by(|a, b| a.style == b.style) {
+                let text: String = run.iter().map(|piece| piece.text.as_str()).collect();
+                out.push_str(&paint(&text, &run[0].style, color));
             }
             if link.is_some() {
                 out.push_str(link::CLOSE);
@@ -243,25 +270,34 @@ fn strip_controls(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).collect()
 }
 
-/// Drops segments until the line fits, keeping `boundary`, the index of a fill, in place.
+/// Shrinks the line until it fits: the lowest-priority segment gives up its groups, last first,
+/// then goes, and so on. Keeps `boundary`, the index of a fill, in place.
 fn fit(
     segments: &mut Vec<Segment>,
     separator_width: usize,
     max_width: usize,
     boundary: &mut usize,
 ) {
-    while segments.len() > 1 && line_width(segments, separator_width) > max_width {
-        // `min_by_key` keeps the first minimum, so walking backwards drops the rightmost of a tie.
-        if let Some((index, _)) = segments
+    while line_width(segments, separator_width) > max_width {
+        // `min_by_key` keeps the first minimum, so walking backwards picks the rightmost of a tie.
+        let Some((index, _)) = segments
             .iter()
             .enumerate()
             .rev()
             .min_by_key(|(_, s)| s.priority)
-        {
-            segments.remove(index);
-            if index < *boundary {
-                *boundary -= 1;
+        else {
+            break;
+        };
+        if segments[index].shed() {
+            if !segments[index].is_blank() {
+                continue;
             }
+        } else if segments.len() == 1 {
+            break;
+        }
+        segments.remove(index);
+        if index < *boundary {
+            *boundary -= 1;
         }
     }
     if let [only] = segments.as_mut_slice()
@@ -434,6 +470,101 @@ mod tests {
         );
     }
 
+    /// A segment of `required` text, then `groups`, each a `[ ]` group of its own.
+    fn grouped(required: &str, groups: &[&str], priority: u8) -> Segment {
+        let groups = groups
+            .iter()
+            .enumerate()
+            .map(|(i, text)| (text.to_string(), style("cyan"), Some(i)));
+        let pieces = std::iter::once((required.to_string(), style("cyan"), None)).chain(groups);
+        Segment::from_pieces(pieces, priority)
+    }
+
+    #[test]
+    fn gives_up_groups_last_first_before_dropping_a_segment() {
+        let segments = vec![grouped("aa", &[" x"], 2), grouped("$1", &[" r", " g"], 1)];
+        let draw = |max_width| render(segments.clone(), Some(max_width), false);
+        assert_eq!(draw(13), "aa x │ $1 r g");
+        // A column short: the lowest priority loses its last group, where it used to drop.
+        assert_eq!(draw(12), "aa x │ $1 r");
+        assert_eq!(draw(11), "aa x │ $1 r");
+        // Then its next, while the other keeps its own.
+        assert_eq!(draw(10), "aa x │ $1");
+        assert_eq!(draw(9), "aa x │ $1");
+        // With only its required text left and still no room, it drops.
+        assert_eq!(draw(8), "aa x");
+        // A lone segment gives up its groups before it's cut.
+        assert_eq!(draw(3), "aa");
+        assert_eq!(draw(1), "…");
+    }
+
+    #[test]
+    fn keeps_the_groups_that_were_drawn() {
+        // A group missing a value draws nothing, so the last one drawn goes first.
+        let template =
+            crate::template::Template::parse("{x}[ {y}][ {z}]", &["x", "y", "z"], false).unwrap();
+        let rendered = template
+            .render(|name| (name != "z").then(|| name.to_uppercase()))
+            .unwrap();
+        let pieces = rendered
+            .into_iter()
+            .map(|(text, _, group)| (text, style("cyan"), group));
+        let segments = vec![seg("aaaa", 2), Segment::from_pieces(pieces, 1)];
+        assert_eq!(render(segments.clone(), Some(10), false), "aaaa │ X Y");
+        assert_eq!(render(segments, Some(9), false), "aaaa │ X");
+    }
+
+    #[test]
+    fn drops_a_segment_left_blank_once_its_groups_go() {
+        let blank = grouped(" ", &["cache warm"], 1);
+        let segments = vec![seg("aaaa", 2), blank];
+        assert_eq!(
+            render(segments.clone(), Some(18), false),
+            "aaaa │  cache warm"
+        );
+        assert_eq!(render(segments.clone(), Some(17), false), "aaaa");
+        // Alone, too: nothing is drawn rather than a space.
+        assert_eq!(
+            render(vec![grouped(" ", &["cache warm"], 1)], Some(5), true),
+            ""
+        );
+    }
+
+    #[test]
+    fn joins_neighbours_of_the_same_style_across_groups() {
+        let segment = Segment::from_pieces(
+            [
+                ("a".to_string(), style("cyan"), None),
+                ("b".to_string(), style("cyan"), Some(0)),
+                ("c".to_string(), style("red"), Some(0)),
+                ("d".to_string(), style("red"), None),
+            ],
+            1,
+        );
+        assert_eq!(
+            render(vec![segment.clone()], None, true),
+            "\x1b[36mab\x1b[0m\x1b[31mcd\x1b[0m"
+        );
+        assert_eq!(
+            render(vec![segment], Some(2), true),
+            "\x1b[36ma\x1b[0m\x1b[31md\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn gives_up_groups_before_cutting_to_max_width() {
+        let worktree = grouped("main", &[" a", " ← original"], 1);
+        let draw = |max_width| render(vec![worktree.clone().capped(Some(max_width))], None, false);
+        assert_eq!(draw(17), "main a ← original");
+        assert_eq!(draw(16), "main a");
+        assert_eq!(draw(4), "main");
+        // Cut short only when the required text alone doesn't fit.
+        assert_eq!(draw(3), "ma…");
+        // Without groups, the cut is as before.
+        let cut = vec![seg("feat/a-very-long-branch", 1).capped(Some(20))];
+        assert_eq!(render(cut, None, false), "feat/a-very-long-br…");
+    }
+
     #[test]
     fn drops_the_rightmost_of_equal_priorities() {
         let line = render(vec![seg("aaaa", 1), seg("bbbb", 1)], Some(10), false);
@@ -443,7 +574,11 @@ mod tests {
     #[test]
     fn draws_each_piece_in_its_style_and_joins_neighbours_of_the_same() {
         let pieces = |list: &[(&str, &str)]| {
-            Segment::from_pieces(list.iter().map(|(text, s)| (text.to_string(), style(s))), 1)
+            Segment::from_pieces(
+                list.iter()
+                    .map(|(text, s)| (text.to_string(), style(s), None)),
+                1,
+            )
         };
         let segment = pieces(&[
             ("ctx ", "dim"),
@@ -550,8 +685,8 @@ mod tests {
     fn truncates_across_pieces_in_the_style_of_the_piece_it_cuts() {
         let segment = Segment::from_pieces(
             [
-                ("ctx ".to_string(), style("dim")),
-                ("4242".to_string(), style("red")),
+                ("ctx ".to_string(), style("dim"), None),
+                ("4242".to_string(), style("red"), None),
             ],
             1,
         );

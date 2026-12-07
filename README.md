@@ -107,7 +107,8 @@ segments = ["model", "directory", "branch", "context", "seven_day", "cost"]
 
 # Segments that drop first when a row is too wide, in this order. The rest drop in the default
 # order: cost, cache, repo, session, seven_day, pr, spend_limit, five_hour, worktree, branch,
-# directory, vim, model, and context last.
+# directory, vim, model, and context last. Each leaves out its [ ] groups, last first, before it
+# drops.
 drop_order = []
 # The same number as the padding in Claude Code's statusLine settings, which takes that many
 # columns at each end of the line, so a row is fitted to the room that's left.
@@ -151,8 +152,9 @@ spend_limit = [50, 80]
 # always shows.
 [show_from]
 
-# The most columns a segment may take, cut short with … beyond, such as branch = 20. A segment
-# not named here takes what it needs.
+# The most columns a segment may take, such as branch = 20. Past it, the segment leaves out its
+# [ ] groups, last first, and is cut short with … if that isn't enough. A segment not named here
+# takes what it needs.
 [max_width]
 
 [format]
@@ -350,15 +352,17 @@ they come and go:
 
 A segment still needs the data it's about: the context segment shows only with a context percentage,
 the cost segment only with a cost, and so on, whatever the template says. A value outside brackets
-that's missing hides its whole segment. To write a literal brace or bracket, double it: `{{`, `}}`,
-`[[`, `]]`.
+that's missing hides its whole segment. Bracketed text is also what a segment gives up first on a
+[narrow terminal](#behavior), last first, so put what you'd miss least at the end. To write a
+literal brace or bracket, double it: `{{`, `}}`, `[[`, `]]`.
 
 `[show_from]` hides a segment until its value reaches a number: `seven_day = 50` shows the 7-day
 limit from 50% used, and `cost = 1.0` shows the cost from $1. It compares the exact value, before
 rounding, so `seven_day = 24` still hides 23.5%, which shows as `24%`.
 
 `[max_width]` cuts a segment to a number of columns, ending in `…`, wherever it is and however wide
-the terminal: `branch = 20` draws `feat/a-very-long-br…` for a long branch.
+the terminal: `branch = 20` draws `feat/a-very-long-br…` for a long branch. A segment with `[ ]`
+groups leaves them out first, last first, and is cut only if what's left is still too wide.
 
 `[directory] mode` sets what the directory segment's `{name}` shows. With the current directory
 `/home/me/proj/crates/core/src`, Claude Code started in `/home/me/proj`, and the home directory
@@ -493,7 +497,10 @@ graph, or a context `{growth}` or `{eta}`, in the config, nothing is written.
 - **Narrow terminals**: Claude Code passes the terminal width in `COLUMNS`. When a row doesn't fit,
   segments drop in this order: cost, prompt cache, repository, session, 7-day, pull request, spend
   limit, 5-hour, worktree, branch, directory, vim mode, model. Context goes last. The order holds
-  wherever the config puts them, and each row is fitted on its own. `drop_order` names segments to
+  wherever the config puts them, and each row is fitted on its own. Before a segment drops, it
+  leaves out its template's `[ ]` groups one at a time, last first: `"{usd}[ {rate}/h][ {graph}]"`
+  draws `$18.48 $0.95/h ▂▅█`, then `$18.48 $0.95/h`, then `$18.48`, and only then is the cost
+  dropped. `drop_order` names segments to
   drop first, in its order, ahead of the rest: `drop_order = ["branch"]` drops the branch before the
   cost. A row gets the terminal width less 4 columns, which Claude Code keeps at its edges. If you
   set `padding` in Claude Code's `statusLine` settings, set the same `padding` here: Claude Code

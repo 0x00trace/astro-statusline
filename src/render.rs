@@ -136,18 +136,17 @@ impl Segment {
         segment
     }
 
-    /// Leaves out the last `[ ]` group the segment shows. False when it shows none.
+    /// Leaves out the last `[ ]` group the segment shows, and everything when only spaces are
+    /// left, so the segment goes. False when it shows no group.
     fn shed(&mut self) -> bool {
         let Some(last) = self.pieces.iter().filter_map(|piece| piece.group).max() else {
             return false;
         };
         self.pieces.retain(|piece| piece.group != Some(last));
+        if self.pieces.iter().all(|piece| piece.text.trim().is_empty()) {
+            self.pieces.clear();
+        }
         true
-    }
-
-    /// Whether the segment draws nothing but spaces, as one whose groups have all gone can.
-    fn is_blank(&self) -> bool {
-        self.pieces.iter().all(|piece| piece.text.trim().is_empty())
     }
 }
 
@@ -289,7 +288,7 @@ fn fit(
             break;
         };
         if segments[index].shed() {
-            if !segments[index].is_blank() {
+            if !segments[index].pieces.is_empty() {
                 continue;
             }
         } else if segments.len() == 1 {
@@ -528,6 +527,12 @@ mod tests {
             render(vec![grouped(" ", &["cache warm"], 1)], Some(5), true),
             ""
         );
+        // And past its max_width.
+        let capped = vec![
+            seg("aaaa", 2),
+            grouped(" ", &["cache warm"], 1).capped(Some(5)),
+        ];
+        assert_eq!(render(capped, None, false), "aaaa");
     }
 
     #[test]

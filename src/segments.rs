@@ -218,6 +218,7 @@ pub const SPECS: [Spec; 14] = [
             "percent",
             "bar",
             "graph",
+            "growth",
             "eta",
             "tokens",
             "size",
@@ -226,7 +227,7 @@ pub const SPECS: [Spec; 14] = [
             "full_percent",
         ],
         // The context's eta comes from how fast it filled.
-        history: &["graph", "eta"],
+        history: &["graph", "growth", "eta"],
         always: &[],
         // Last to drop.
         priority: 100,
@@ -641,6 +642,8 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 "percent" => shown.map(percent),
                 "bar" => shown.and_then(|shown| graph::bar(shown, mark, &config.bar)),
                 "graph" => graph(env, |s| past(s).percent(scale), Scale::Percent),
+                // How many tokens each update added, the same on either scale.
+                "growth" => graph(env, |s| s.context_tokens.map(|t| t as f64), Scale::Increase),
                 // When auto-compact starts, or the window fills without it.
                 "eta" => env.now.and_then(|now| {
                     let samples: Vec<_> =
@@ -1322,6 +1325,44 @@ mod tests {
             home: None,
         });
         assert_eq!(segments[0].text(), "80% ▁▇");
+    }
+
+    #[test]
+    fn graphs_how_many_tokens_each_update_added_to_the_context() {
+        let config = with_template(Kind::Context, "{percent}[ {growth}]");
+        let session = Session::parse(br#"{"context_window": {"used_percentage": 30}}"#);
+        let tokens = |tokens| Sample {
+            context_tokens: Some(tokens),
+            ..Sample::default()
+        };
+        let draw = |history: &[Sample]| {
+            all(&Env {
+                session: &session,
+                config: &config,
+                now: Some(NOW),
+                history,
+                branch: None,
+                home: None,
+            })
+            .remove(0)
+            .text()
+        };
+        let history = [
+            tokens(100_000),
+            tokens(110_000),
+            // Another value changed, but the context didn't grow.
+            tokens(110_000),
+            tokens(180_000),
+            // An update without a token count, from before the history kept them, is skipped.
+            Sample::default(),
+            // Auto-compact: a drop adds nothing.
+            tokens(50_000),
+            tokens(120_000),
+        ];
+        // 10k, nothing, 70k, nothing, and 70k, against the 70k in view.
+        assert_eq!(draw(&history), "30% ▂▁█▁█");
+        // Without token counts there's nothing to graph.
+        assert_eq!(draw(&[Sample::default(), Sample::default()]), "30%");
     }
 
     #[test]

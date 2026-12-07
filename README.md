@@ -275,7 +275,7 @@ they come and go:
 | `branch` | `{branch}` |
 | `worktree` | `{name}` `{branch}` `{original_branch}` |
 | `pr` | `{number}` `{review_state}` `{kind}` `{url}` |
-| `context` | `{percent}` `{bar}` `{graph}` `{eta}` `{tokens}` `{size}` `{compact_at}` `{compact_percent}` `{full_percent}` |
+| `context` | `{percent}` `{bar}` `{graph}` `{growth}` `{eta}` `{tokens}` `{size}` `{compact_at}` `{compact_percent}` `{full_percent}` |
 | `five_hour`, `seven_day` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` |
 | `spend_limit` | `{percent}` `{bar}` `{graph}` `{resets_in}` `{projected}` `{eta}` `{target}` `{delta}` `{spent}` `{limit}` `{period}` |
 | `cost` | `{usd}` `{rate}` `{graph}` `{added}` `{removed}` `{api_time}` |
@@ -287,6 +287,10 @@ they come and go:
   over. On the context with `[context] scale = "full"`, it marks where auto-compact starts.
 - `{graph}`: the latest values, one cell each, up to `[graph] width`. Percentages use a fixed 0 to 100
   scale. The cost graph shows how much each update added, scaled to the largest one in view.
+- `{growth}` on the context: how many tokens each update added to the context, one cell each, up to
+  `[graph] width`, scaled to the largest in view, as the cost graph is. It shows which turns filled the
+  context, such as a large file read or a long tool output. A drop, as when the conversation compacts,
+  adds nothing. It's missing while Claude Code doesn't send the token count, so put it in brackets.
 - `{tokens}`, `{size}`: tokens in the context window, and the most it holds, such as `126k` and `200k`.
 - `{compact_at}`: the auto-compact window, such as `400k`. It shows only while that's smaller than
   the context window.
@@ -476,11 +480,11 @@ SSH it opens the path on the machine the terminal runs on.
 
 ### History
 
-Graphs and the context `{eta}` need to know how values changed, and Claude Code sends only the current
-ones. When a segment that's shown uses them, each session keeps a small history file in
-`~/.local/state/astro-statusline/sessions/` (or under `$XDG_STATE_HOME`). It's written only when a value
-changes, holds the last 64 updates, and is deleted after 7 days without use. Without a graph or a
-context `{eta}` in the config, nothing is written.
+Graphs, and the context's `{growth}` and `{eta}`, need to know how values changed, and Claude Code
+sends only the current ones. When a segment that's shown uses them, each session keeps a small history
+file in `~/.local/state/astro-statusline/sessions/` (or under `$XDG_STATE_HOME`). It's written only
+when a value changes, holds the last 64 updates, and is deleted after 7 days without use. Without a
+graph, or a context `{growth}` or `{eta}`, in the config, nothing is written.
 
 ## Behavior
 

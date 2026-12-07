@@ -1678,6 +1678,11 @@ mod tests {
                 .unwrap()
                 .needs_history()
         );
+        assert!(
+            parse("format.context = \"[{growth}]\"")
+                .unwrap()
+                .needs_history()
+        );
         // A rate limit's eta comes from its reset time, not from history.
         assert!(
             !parse("format.five_hour = \"[{eta}]\"")

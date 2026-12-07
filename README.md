@@ -286,7 +286,8 @@ they come and go:
   limit, `[bar] marker` marks where `{target}` falls: ahead of the fill, you're under pace; inside it,
   over. On the context with `[context] scale = "full"`, it marks where auto-compact starts.
 - `{graph}`: the latest values, one cell each, up to `[graph] width`. Percentages use a fixed 0 to 100
-  scale. The cost graph shows how much each update added, scaled to the largest one in view.
+  scale. The cost graph shows how much each update added, scaled to the largest one in view. An
+  update that leaves the cost as it was, such as one where only the context changed, adds no cell.
 - `{growth}` on the context: how many tokens each change in the context added, one cell each, up to
   `[graph] width`, scaled to the largest in view, as the cost graph is. It shows which turns filled the
   context, such as a large file read or a long tool output. A drop, as when the conversation compacts,

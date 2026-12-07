@@ -642,8 +642,17 @@ fn segment(kind: Kind, env: &Env) -> Option<Segment> {
                 "percent" => shown.map(percent),
                 "bar" => shown.and_then(|shown| graph::bar(shown, mark, &config.bar)),
                 "graph" => graph(env, |s| past(s).percent(scale), Scale::Percent),
-                // How many tokens each change in the context added, the same on either scale.
-                "growth" => window.total_input_tokens.and_then(|_| growth(env)),
+                // How many tokens each change in the context added, the same on either scale. An
+                // update without a percentage is skipped: Claude Code sends 0 tokens and no
+                // percentage before the first response and right after a compaction, which would
+                // draw as the whole context arriving at once.
+                "growth" => window.total_input_tokens.and_then(|_| {
+                    graph(
+                        env,
+                        |s| s.context.and(s.context_tokens).map(|tokens| tokens as f64),
+                        Scale::Increase,
+                    )
+                }),
                 // When auto-compact starts, or the window fills without it.
                 "eta" => env.now.and_then(|now| {
                     let samples: Vec<_> =
@@ -928,26 +937,16 @@ fn rate_limit<'a>(
     Some((text, Some(usage_style(used, &config.colors, thresholds))))
 }
 
-/// A graph of `value` across the session's history, skipping samples without it.
+/// A graph of `value` across the session's history, skipping samples without it. On the increase
+/// scale, a repeat of the same value is skipped too: it comes from an update where only another
+/// value changed, as when Claude Code sends a turn's context and its cost as two updates, and would
+/// draw an empty cell that pushes the real changes out of view.
 fn graph(env: &Env, value: impl Fn(&Sample) -> Option<f64>, scale: Scale) -> Option<String> {
-    let values: Vec<f64> = env.history.iter().filter_map(value).collect();
+    let mut values: Vec<f64> = env.history.iter().filter_map(value).collect();
+    if scale == Scale::Increase {
+        values.dedup();
+    }
     graph::sparkline(&values, scale, &env.config.graph)
-}
-
-/// How many tokens each change in the context added. An update without a percentage is skipped:
-/// Claude Code sends 0 tokens and no percentage before the first response and right after a
-/// compaction, which would draw as the whole context arriving at once. So is a repeat of the same
-/// count, from an update where only another value changed, such as the cost, so it can't push the
-/// turns that filled the context out of view.
-fn growth(env: &Env) -> Option<String> {
-    let mut tokens: Vec<f64> = env
-        .history
-        .iter()
-        .filter_map(|s| s.context.and(s.context_tokens))
-        .map(|tokens| tokens as f64)
-        .collect();
-    tokens.dedup();
-    graph::sparkline(&tokens, Scale::Increase, &env.config.graph)
 }
 
 /// A duration in seconds, which callers have checked is a finite number not below zero.
@@ -1393,6 +1392,38 @@ mod tests {
         // Nor without one in the current update, whatever the history holds.
         let without = Session::parse(br#"{"context_window": {"used_percentage": 30}}"#);
         assert_eq!(draw(&without, &history), "30%");
+    }
+
+    #[test]
+    fn graphs_only_the_updates_that_changed_the_cost() {
+        let config = with_template(Kind::Cost, "{usd}[ {graph}]");
+        let session = Session::parse(br#"{"cost": {"total_cost_usd": 0.5}}"#);
+        let update = |cost, context| Sample {
+            cost: Some(cost),
+            context: Some(context),
+            ..Sample::default()
+        };
+        // Claude Code sends a turn's context and its cost as two updates, so every other update
+        // leaves the cost as it was.
+        let history = [
+            update(0.0, 0.0),
+            update(0.0, 7.0),
+            update(0.1, 7.0),
+            update(0.1, 8.0),
+            update(0.2, 8.0),
+            update(0.2, 12.0),
+            update(0.5, 12.0),
+        ];
+        let segments = all(&Env {
+            session: &session,
+            config: &config,
+            now: Some(NOW),
+            history: &history,
+            branch: None,
+            home: None,
+        });
+        // 0.1, 0.1, and 0.3, against the 0.3 in view, with no cell for the repeats.
+        assert_eq!(segments[0].text(), "$0.50 ▃▃█");
     }
 
     #[test]

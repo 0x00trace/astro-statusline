@@ -287,10 +287,12 @@ they come and go:
   over. On the context with `[context] scale = "full"`, it marks where auto-compact starts.
 - `{graph}`: the latest values, one cell each, up to `[graph] width`. Percentages use a fixed 0 to 100
   scale. The cost graph shows how much each update added, scaled to the largest one in view.
-- `{growth}` on the context: how many tokens each update added to the context, one cell each, up to
+- `{growth}` on the context: how many tokens each change in the context added, one cell each, up to
   `[graph] width`, scaled to the largest in view, as the cost graph is. It shows which turns filled the
   context, such as a large file read or a long tool output. A drop, as when the conversation compacts,
-  adds nothing. It's missing while Claude Code doesn't send the token count, so put it in brackets.
+  adds nothing. An update that leaves the token count as it was, such as one where only the cost
+  changed, adds no cell. It's missing while Claude Code doesn't send the token count, so put it in
+  brackets.
 - `{tokens}`, `{size}`: tokens in the context window, and the most it holds, such as `126k` and `200k`.
 - `{compact_at}`: the auto-compact window, such as `400k`. It shows only while that's smaller than
   the context window.

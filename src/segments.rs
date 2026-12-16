@@ -12,7 +12,7 @@ use crate::graph::{self, Scale};
 use crate::history::Sample;
 use crate::link::{self, Url};
 use crate::predict;
-use crate::render::{self, Segment};
+use crate::render::{self, Segment, Sides};
 use crate::session::{RateLimit, Session};
 use crate::style::Style;
 use crate::template::{Pieces, Template};
@@ -484,24 +484,38 @@ pub struct Env<'a> {
 pub fn lines(env: &Env, columns: Option<usize>, color: bool) -> Vec<String> {
     let config = env.config;
     let max_width = columns.map(|columns| render::max_width(columns, config.padding));
-    config
-        .layout()
+    let draw = |pad: Sides| -> Vec<(String, Sides)> {
+        config
+            .layout()
+            .into_iter()
+            .enumerate()
+            .map(|(index, items)| {
+                let (left, right) = match items.iter().position(|&item| item == Item::Fill) {
+                    Some(fill) => (&items[..fill], Some(&items[fill + 1..])),
+                    None => (items, None),
+                };
+                let line = render::Row {
+                    separator: config.format.separator.row(index),
+                    separator_style: &config.colors.separator,
+                    max_width,
+                    color,
+                };
+                line.draw(row(env, left), right.map(|right| row(env, right)), pad)
+            })
+            .collect()
+    };
+    let mut drawn = draw(Sides::default());
+    // Aligned, each side is widened to the widest that side is in any row, so the rows line up
+    // as one block.
+    if config.align && drawn.len() > 1 {
+        let widest = drawn
+            .iter()
+            .fold(Sides::default(), |widest, (_, sides)| widest.max(*sides));
+        drawn = draw(widest);
+    }
+    drawn
         .into_iter()
-        .enumerate()
-        .map(|(index, items)| {
-            let (left, right) = match items.iter().position(|&item| item == Item::Fill) {
-                Some(fill) => (&items[..fill], Some(&items[fill + 1..])),
-                None => (items, None),
-            };
-            render::render_row(
-                row(env, left),
-                right.map(|right| row(env, right)),
-                config.format.separator.row(index),
-                &config.colors.separator,
-                max_width,
-                color,
-            )
-        })
+        .map(|(line, _)| line)
         .filter(|line| !line.trim().is_empty())
         .collect()
 }
@@ -2031,6 +2045,108 @@ mod tests {
         );
         assert_eq!(segments[0].background, Some(crate::style::Color::Basic(6)));
         assert_eq!(segments[1].background, Some(crate::style::Color::Basic(2)));
+    }
+
+    /// `line` with its escapes taken out, and each space drawn on a background as `·`, so a
+    /// test can see where each pill ends.
+    fn cells(line: &str) -> String {
+        let mut out = String::new();
+        let mut on_background = false;
+        let mut chars = line.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c != '\x1b' {
+                out.push(if c == ' ' && on_background { '·' } else { c });
+                continue;
+            }
+            let mut sequence = String::new();
+            for c in chars.by_ref() {
+                sequence.push(c);
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+            let Some(params) = sequence.strip_prefix('[').and_then(|s| s.strip_suffix('m')) else {
+                continue;
+            };
+            for param in params.split(';') {
+                match param.parse::<u8>() {
+                    Ok(0) => on_background = false,
+                    Ok(40..=48 | 100..=107) => on_background = true,
+                    _ => {}
+                }
+            }
+        }
+        out
+    }
+
+    fn aligned(toml: &str, columns: usize) -> Vec<String> {
+        let config = crate::config::parse(&format!(
+            r#"
+            lines = [["model", "directory", "fill", "cost"], ["context", "fill", "vim", "cost"]]
+            colors.separator = "powerline"
+            format.separator = ">"
+            colors.model = "black on cyan"
+            colors.directory = "black on blue"
+            colors.context = "black on green"
+            colors.vim = "black on yellow"
+            colors.cost = "black on white"
+            format.model = " {{name}} "
+            format.directory = " {{name}} "
+            format.context = " ctx {{percent}} "
+            format.vim = " {{mode}} "
+            format.cost = " {{usd}} "
+            {toml}
+            "#
+        ))
+        .unwrap();
+        let session = Session::parse(FULL.as_bytes());
+        let env = Env {
+            session: &session,
+            config: &config,
+            now: Some(NOW),
+            history: &[],
+            branch: None,
+            home: None,
+        };
+        lines(&env, Some(columns), true)
+            .iter()
+            .map(|line| cells(line))
+            .collect()
+    }
+
+    #[test]
+    fn aligns_each_side_of_the_rows_into_one_block() {
+        // Unaligned, each side is as wide as its own segments.
+        assert_eq!(
+            aligned("", 44),
+            [
+                "·Opus·>·proj·>                  ·$0.01·>",
+                "·ctx·8%·>              ·INSERT·>·$0.01·>",
+            ]
+        );
+        // Aligned, the left sides end in the same column, and the right sides start in the same
+        // column, each widened in the background of the segment at its inner edge.
+        assert_eq!(
+            aligned("align = true", 44),
+            [
+                "·Opus·>·proj·>         ··········$0.01·>",
+                "·ctx·8%······>         ·INSERT·>·$0.01·>",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_aligned_rows_within_the_terminal() {
+        // 30 columns wide less Claude Code's 4 leaves 26: the widest left and right sides, 14 and
+        // 17 columns, don't fit together. The first row widens its right side into the 3 columns
+        // it has spare, and the second, already full, isn't widened.
+        for line in aligned("align = true", 30) {
+            assert!(line.chars().count() <= 26, "{line:?}");
+        }
+        assert_eq!(
+            aligned("align = true", 30),
+            ["·Opus·>·proj·> ····$0.01·>", "·ctx·8%·>·INSERT·>·$0.01·>",]
+        );
     }
 
     #[test]

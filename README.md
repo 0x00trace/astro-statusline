@@ -117,6 +117,10 @@ padding = 0
 # page, and the directory on Ctrl+click (Cmd+click on macOS), in terminals with OSC 8 links. tmux
 # and SSH can strip them.
 links = false
+# Line the rows up as one block: each row's left side is widened to the widest left side of any
+# row, and its right side, after a fill, to the widest right side, in the background of the
+# segment it widens.
+align = false
 
 [colors]
 model = "cyan"
@@ -420,6 +424,13 @@ A row has at most one fill. When it's too wide, the fill counts as a separator, 
 never touch. Without `COLUMNS` the fill is drawn as a separator. Claude Code shows notifications on
 the status line's row and cuts its right end to make room for them, so a filled row loses its right
 side first while a notification shows.
+
+`align = true` lines several rows up as one block. Each row's left side is widened to the widest left
+side of any row, and its right side, after a fill, to the widest right side, so with powerline
+separators the pills end and start in the same columns on every row. The left side's last segment
+gets the spaces at its end and the right side's first segment at its start, in that segment's
+background. A row widens only into the room it has, the right side giving way first, so it never
+grows past the terminal.
 
 ### Context and auto-compact
 

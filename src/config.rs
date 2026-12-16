@@ -43,6 +43,10 @@ padding = 0
 # page, and the directory on Ctrl+click (Cmd+click on macOS), in terminals with OSC 8 links. tmux
 # and SSH can strip them.
 links = false
+# Line the rows up as one block: each row's left side is widened to the widest left side of any
+# row, and its right side, after a fill, to the widest right side, in the background of the
+# segment it widens.
+align = false
 
 [colors]
 model = "cyan"
@@ -142,6 +146,8 @@ pub struct Config {
     pub padding: u16,
     /// Whether segments with somewhere to link to are OSC 8 links.
     pub links: bool,
+    /// Whether each side of a row is widened to the widest that side is in any row.
+    pub align: bool,
     pub colors: Colors,
     pub thresholds: Thresholds,
     pub show_from: ShowFrom,

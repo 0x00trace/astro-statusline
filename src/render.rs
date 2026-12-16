@@ -171,6 +171,24 @@ pub fn render(
     )
 }
 
+/// The columns each side of a row takes, its closing powerline separator included. A row without a
+/// fill is all left side.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sides {
+    pub left: usize,
+    pub right: usize,
+}
+
+impl Sides {
+    /// The wider of each side.
+    pub fn max(self, other: Sides) -> Sides {
+        Sides {
+            left: self.left.max(other.left),
+            right: self.right.max(other.right),
+        }
+    }
+}
+
 /// Renders a row as `render` does, with `right`, when there's a `fill`, pushed to the right edge of
 /// `max_width`. Both sides are fitted as one line, the fill counted as a separator, so the gap is
 /// never narrower than one. Without a `max_width` the fill is drawn as a separator.
@@ -178,6 +196,7 @@ pub fn render(
 /// Powerline separators, drawn only with color, take their colors from the backgrounds on each
 /// side, and a closing one follows the last segment of each side. The one closing the left side of
 /// a filled row stands where the fill's separator would.
+#[cfg(test)]
 pub fn render_row(
     left: Vec<Segment>,
     right: Option<Vec<Segment>>,
@@ -186,6 +205,50 @@ pub fn render_row(
     max_width: Option<usize>,
     color: bool,
 ) -> String {
+    let row = Row {
+        separator,
+        separator_style,
+        max_width,
+        color,
+    };
+    row.draw(left, right, Sides::default()).0
+}
+
+/// How a row is drawn: its separator, and the room and color it has.
+pub struct Row<'a> {
+    pub separator: &'a str,
+    pub separator_style: &'a SeparatorStyle,
+    pub max_width: Option<usize>,
+    pub color: bool,
+}
+
+impl Row<'_> {
+    /// Draws the row as `render_row` does, with each side that shows widened to at least `pad`
+    /// columns, as far as `max_width` leaves room: the left side's last segment gets spaces at its
+    /// end, and the right side's first segment at its start, in that segment's background. Returns
+    /// the row and the columns each side takes before it's widened.
+    pub fn draw(
+        &self,
+        left: Vec<Segment>,
+        right: Option<Vec<Segment>>,
+        pad: Sides,
+    ) -> (String, Sides) {
+        draw_row(left, right, self, pad)
+    }
+}
+
+fn draw_row(
+    left: Vec<Segment>,
+    right: Option<Vec<Segment>>,
+    row: &Row,
+    pad: Sides,
+) -> (String, Sides) {
+    let Row {
+        separator,
+        separator_style,
+        max_width,
+        color,
+    } = *row;
     let cleaned = |segments: Vec<Segment>| -> Vec<Segment> {
         segments
             .into_iter()
@@ -247,8 +310,70 @@ pub fn render_row(
         }
         out
     };
+    // What each side takes, its closing powerline separator included, and what it's widened to.
+    let side = |segments: &[Segment]| {
+        if segments.is_empty() {
+            0
+        } else {
+            line_width(segments, separator_width) + closing
+        }
+    };
+    let measured = Sides {
+        left: side(&segments[..boundary]),
+        right: if filled {
+            side(&segments[boundary..])
+        } else {
+            0
+        },
+    };
+    let mut extra = Sides {
+        left: if measured.left > 0 {
+            pad.left.saturating_sub(measured.left)
+        } else {
+            0
+        },
+        right: if measured.right > 0 {
+            pad.right.saturating_sub(measured.right)
+        } else {
+            0
+        },
+    };
+    if let Some(max_width) = max_width {
+        // The sides keep at least a separator's width between them, as a fill does. The right side
+        // gives up its widening first.
+        let gap = if measured.left > 0 && measured.right > 0 {
+            separator_width.max(1)
+        } else {
+            0
+        };
+        let room = max_width.saturating_sub(measured.left + measured.right + gap);
+        extra.right = extra.right.min(room);
+        extra.left = extra.left.min(room - extra.right);
+    }
+    let widen = |segment: &mut Segment, columns: usize, at_end: bool| {
+        if columns == 0 {
+            return;
+        }
+        let piece = Piece {
+            text: " ".repeat(columns),
+            style: Style::colors(None, segment.background),
+            group: None,
+        };
+        if at_end {
+            segment.pieces.push(piece);
+        } else {
+            segment.pieces.insert(0, piece);
+        }
+    };
+    if let Some(last) = boundary.checked_sub(1) {
+        widen(&mut segments[last], extra.left, true);
+    }
+    if filled && let Some(first) = segments.get_mut(boundary) {
+        widen(first, extra.right, false);
+    }
+
     let (left, right) = segments.split_at(boundary);
-    match max_width {
+    let text = match max_width {
         Some(max_width) if filled && !right.is_empty() => {
             let closings = if powerline && !left.is_empty() {
                 2
@@ -262,7 +387,8 @@ pub fn render_row(
             format!("{}{gap}{}", join(left), join(right))
         }
         _ => join(&segments),
-    }
+    };
+    (text, measured)
 }
 
 fn strip_controls(text: &str) -> String {
